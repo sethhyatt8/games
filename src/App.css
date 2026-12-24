@@ -947,3 +947,13 @@
   font-size: 48px;
 }
 
+
+.headset-games {
+  display: grid;
+  gap: 12px;
+  margin-top: 28px;
+}
+
+.headset-games .game-card {
+  text-decoration: none;
+}

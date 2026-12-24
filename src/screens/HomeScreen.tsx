@@ -10,6 +10,12 @@ import {
 import { generateRoomCode } from '../game/roomCode'
 import type { RoomSession } from '../game/useGameRoom'
 
+/** Standalone pages in public/. They need no room, so they are plain links. */
+const HEADSET_GAMES = [
+  { href: './custard/', title: 'Custard Countdown', blurb: 'One player in a Quest 3, one with the manual on a phone. Talk fast.' },
+  { href: './no-touch/', title: 'No Touch', blurb: 'Steer the ball by moving walls. Never touch it. Quest 3 or a mouse.' },
+]
+
 type HomeScreenProps = {
   initialCode?: string
   onEnter: (session: RoomSession) => void
@@ -138,6 +144,20 @@ export function HomeScreen({ initialCode = '', onEnter }: HomeScreenProps) {
       <p className="hint">
         {mode === 'choose' ? `Up to ${tvPlayers ?? MAX_PLAYERS} players. ` : ''}No accounts needed.
       </p>
+
+      {mode === 'choose' ? (
+        <section className="headset-games">
+          <h2>For the Quest 3</h2>
+          <div className="game-list">
+            {HEADSET_GAMES.map((game) => (
+              <a key={game.href} className="game-card" href={game.href}>
+                <p className="eyebrow">{game.title}</p>
+                <p>{game.blurb}</p>
+              </a>
+            ))}
+          </div>
+        </section>
+      ) : null}
     </main>
   )
 }

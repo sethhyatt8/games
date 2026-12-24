@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>No Touch</title>
+<meta name="claude:search" content="No Touch is a hands-only tabletop ball game for mixed reality headsets, with a mouse preview. You pinch and drag yellow walls to steer a rolling red ball into a cup, and lose the ball if you touch it. Ten short levels, then endless generated boards with a best score. Blue toy board on a peach table; a real-time bounce and mirror puzzle.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&display=swap">
+<style>
+:root{color-scheme:light;--bg:#ffc9b5;--ink:#2a1530;--blue:#2350c4;--red:#e8402f;--yel:#ffcf2e}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 16px/1.4 Fredoka,"Trebuchet MS",sans-serif;display:flex;flex-direction:column;overflow:hidden}
+header{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;padding:12px 16px 4px}
+h1{font-size:32px;line-height:1.05;font-weight:600;margin:0}
+#say{flex:1 1 260px}
+#say b{font-weight:600;display:block;font-size:19px}
+#stage{flex:1;position:relative;min-height:180px}
+#stage canvas{position:absolute;inset:0;width:100%!important;height:100%!important;touch-action:none;display:block}
+footer{padding:4px 16px 14px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center}
+button{font:inherit;font-weight:600;min-height:44px;min-width:44px;padding:0 16px;border:0;border-radius:22px;background:#fff;color:var(--ink);cursor:pointer}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+#go{background:var(--red);color:#fff;background:#c92d1e;min-width:110px;font-size:19px}
+#xr{background:var(--blue);color:#fff}
+button:disabled{opacity:.55;cursor:default}
+#lv{display:flex;flex-wrap:wrap;gap:4px;justify-content:center}
+#lv button{padding:0 10px;background:transparent}
+#lv button[aria-current=true]{background:var(--yel)}
+#xrnote{flex-basis:100%;margin:0;font-size:14px}
+#xrnote:empty{display:none}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.min.js"}}</script>
+</head><body>
+<header><h1>No Touch</h1><div id="say" role="status"><b id="ttl">Loading the board</b><span id="hint">One moment.</span></div>
+<button id="xr" disabled>Play in headset</button><p id="xrnote"></p></header>
+<div id="stage"></div>
+<footer><button id="go">Go</button><button id="reset">Reset walls</button><div id="lv"></div></footer>
+
+<script type="module">
+import * as THREE from 'three';
+
+/* ============ 1. PHYSICS. Units: centimetres. x right, y away from the player. ============
+   The ball is a point; every wall is a rectangle grown by the ball's radius. Walls sit only at
+   0/45/90/135 degrees, so the ball always travels exactly left, right, up or down. */
+const W=64,H=44,R=1.1,THICK=1.2,LEN=10,LIGHT_R=2.3,CUP_R=2.4,HOLE_R=2,DT=1/240,S=Math.SQRT1_2;
+const DIR={E:[1,0],W:[-1,0],N:[0,1],S:[0,-1]};
+const AX={'/':[S,S],'\\':[-S,S],'|':[0,1],'-':[1,0]};      // direction of the wall's long side
+const ANG={'/':Math.PI/4,'\\':Math.PI*3/4,'|':Math.PI/2,'-':0};
+const mkWall=(t,x,y,fixed=false,L=LEN)=>({t,x,y,fixed,hx:x,hy:y,L,hl:L/2+R,ht:THICK/2+R,u:AX[t],n:[-AX[t][1],AX[t][0]],hit:0});
+const inside=(w,p,e=1e-6)=>{const a=p[0]-w.x,b=p[1]-w.y;return Math.abs(a*w.u[0]+b*w.u[1])<w.hl-e&&Math.abs(a*w.n[0]+b*w.n[1])<w.ht-e};
+function cast(w,p,d){                                       // distance to the wall along d, and the face it meets
+  let t0=-Infinity,t1=Infinity,face=null;
+  for(const [ax,h] of [[w.u,w.hl],[w.n,w.ht]]){
+    const o=(p[0]-w.x)*ax[0]+(p[1]-w.y)*ax[1],v=d[0]*ax[0]+d[1]*ax[1];
+    if(Math.abs(v)<1e-9){if(Math.abs(o)>=h-1e-9)return null;continue}
+    const a=(-h-o)/v,b=(h-o)/v,lo=Math.min(a,b),hi=Math.max(a,b);
+    if(lo>t0){t0=lo;const s=v>0?-1:1;face=[ax[0]*s,ax[1]*s]}
+    if(hi<t1)t1=hi;
+  }
+  return t0>=-1e-6&&t1>t0+1e-9?{t:Math.max(0,t0),face}:null;
+}
+const bounce=(d,n)=>{const k=2*(d[0]*n[0]+d[1]*n[1]);return[Math.round(d[0]-k*n[0]),Math.round(d[1]-k*n[1])]};
+const dist=(ax,ay,bx,by)=>Math.hypot(ax-bx,ay-by);
+
+function newWorld(L){return{L,walls:[...L.walls.map(w=>mkWall(w.t,w.x,w.y)),...(L.fixed||[]).map(f=>mkWall(f.t,f.x,f.y,true,f.L||LEN))],
+  p:[...L.start],d:[...DIR[L.dir]],lights:(L.lights||[]).map(()=>false),bounces:0,time:0,acc:0,state:'ready',why:''}}
+function resetBall(w){w.p=[...w.L.start];w.d=[...DIR[w.L.dir]];w.lights.fill(false);w.bounces=0;w.time=0;w.acc=0;w.state='ready';w.why=''}
+function step(w,ev){                                        // one fixed tick
+  let left=w.L.speed*DT;
+  for(let k=0;k<8&&left>1e-9;k++){
+    let best=null,bw=null;
+    for(const q of w.walls){const c=cast(q,w.p,w.d);if(c&&c.t<=left&&(!best||c.t<best.t)){best=c;bw=q}}
+    const go=best?best.t:left;w.p[0]+=w.d[0]*go;w.p[1]+=w.d[1]*go;left-=go;
+    if(!best)break;
+    w.d=bounce(w.d,best.face);w.bounces++;bw.hit=1;ev?.('bounce',bw);
+  }
+  w.time+=DT;
+  (w.L.lights||[]).forEach((l,i)=>{if(!w.lights[i]&&dist(...w.p,...l)<LIGHT_R){w.lights[i]=true;ev?.('light',i)}});
+  if(w.lights.every(Boolean)&&dist(...w.p,...w.L.cup)<CUP_R){w.state='won';ev?.('won');return}
+  if((w.L.holes||[]).some(h=>dist(...w.p,...h)<HOLE_R)){w.state='lost';w.why='hole'}
+  else if(Math.abs(w.p[0])>W/2+R||Math.abs(w.p[1])>H/2+R){w.state='lost';w.why='edge'}
+  if(w.state==='lost')ev?.('lost');
+}
+function moveWall(world,q,x,y){                             // slides until done, or until it would run into the ball
+  x=Math.max(-W/2,Math.min(W/2,x));y=Math.max(-H/2,Math.min(H/2,y));
+  const n=Math.max(1,Math.ceil(dist(q.x,q.y,x,y)/.25)),sx=(x-q.x)/n,sy=(y-q.y)/n;
+  for(let i=0;i<n;i++){const ox=q.x,oy=q.y,was=inside(q,world.p);q.x+=sx;q.y+=sy;if(!was&&inside(q,world.p)){q.x=ox;q.y=oy;return false}}
+  return true;
+}
+
+/* ============ 2. LEVELS. Each is written as its own solution: where the ball turns, and on which wall. ============ */
+const wallAt=(t,d,p)=>{const a=AX[t];let n=[-a[1],a[0]];if(n[0]*d[0]+n[1]*d[1]>0)n=[-n[0],-n[1]];const h=THICK/2+R;return{c:[p[0]-n[0]*h,p[1]-n[1]*h],d:bounce(d,n)}};
+function planOf(L){let d=DIR[L.dir];return L.turns.map(([x,y,i])=>{const r=wallAt(L.walls[i].t,d,[x,y]);d=r.d;return{wall:i,c:r.c,out:r.d}})}
+// Plays a level by its plan with a hand no faster than a person's. True only if the ball really reaches the cup.
+function playPlan(L,sides,HAND=40,REACT=.3){
+  const plan=planOf(L),w=newWorld(L),seen=new Set(),jobs=[];
+  plan.forEach((s,k)=>{const q=w.walls[s.wall];
+    if(!seen.has(s.wall)&&!L.late?.includes(s.wall)){seen.add(s.wall);q.x=s.c[0];q.y=s.c[1]}
+    else{let prev=plan.slice(0,k).findLastIndex(o=>o.wall===s.wall);if(prev<0)prev=k-1; // a late wall waits at home until the bounce before it
+      jobs.push({after:prev+1,q,to:s.c,out:plan[prev].out,at:null,way:null,k:jobs.length})}});
+  if(w.walls.some(q=>!q.fixed&&inside(q,w.p)))return false;
+  w.state='roll';const moves=[];
+  for(let i=0;i<240*45&&w.state==='roll';i++){
+    for(const j of jobs){if(w.bounces<j.after||j.done)continue;
+      if(j.at===null){j.at=w.time+REACT;const o=sides[j.k]*9,sx=-j.out[1]*o,sy=j.out[0]*o;
+        j.way=o?[[j.q.x+sx,j.q.y+sy],[j.to[0]+sx,j.to[1]+sy],j.to]:[j.to]}
+      if(w.time<j.at)continue;
+      const g=j.way[0],D=dist(j.q.x,j.q.y,...g),m=HAND*DT;
+      if(D<=m){if(!moveWall(w,j.q,...g))return false;if(j.way.length===1)j.done=true;j.way.shift();if(!j.way.length)j.done=true}
+      else if(!moveWall(w,j.q,j.q.x+(g[0]-j.q.x)/D*m,j.q.y+(g[1]-j.q.y)/D*m))return false;
+    }
+    if(w.bounces>plan.length)return false;
+    step(w);
+  }
+  return w.state==='won';
+}
+function*solving(L){                                          // which way round the ball each reused wall must go
+  const n=L.turns.length-new Set(L.turns.map(t=>t[2])).size+(L.late?.length||0),o=[0,1,-1];
+  for(let m=0;m<3**n;m++){const s=[];for(let i=0,k=m;i<n;i++,k=Math.floor(k/3))s.push(o[k%3]);if(playPlan(L,s)&&(!n||playPlan(L,s,40,.6)))return s;yield}  // must work for quick and slow hands alike
+  return null;
+}
+const drain=g=>{for(;;){const r=g.next();if(r.done)return r.value}},solve=L=>drain(solving(L));
+function idleLoses(L){const w=newWorld(L);w.state='roll';for(let i=0;i<240*30&&w.state==='roll';i++)step(w);return w.state!=='won'}
+
+const LEVELS=[
+ {name:'Slide it in',hint:'Pinch the yellow wall and drag it into the ball’s path. Then press Go.',start:[-28,-12],dir:'E',speed:16,walls:[{t:'/',x:0,y:8}],turns:[[12,-12,0]],cup:[12,14]},
+ {name:'The other slant',hint:'This wall leans the other way, so the ball turns the other way.',start:[-28,12],dir:'E',speed:16,walls:[{t:'\\',x:-8,y:-8}],turns:[[12,12,0]],cup:[12,-14]},
+ {name:'Two turns',hint:'Up, then across. The dots show your last try.',start:[-28,-16],dir:'E',speed:16,walls:[{t:'/',x:0,y:0},{t:'/',x:20,y:-8}],turns:[[-12,-16,0],[-12,12,1]],cup:[24,12]},
+ {name:'Mind the holes',hint:'Holes swallow the ball. White walls do not move.',start:[-28,-12],dir:'E',speed:16,walls:[{t:'/',x:-20,y:4},{t:'\\',x:0,y:4}],turns:[[20,-12,0],[20,12,1]],cup:[-20,14],holes:[[8,0],[-8,0]],fixed:[{t:'|',x:-6,y:-4,L:8}]},
+ {name:'Light the way',hint:'Collect every light. Only then does the cup open.',start:[-28,16],dir:'E',speed:16,walls:[{t:'\\',x:0,y:0},{t:'\\',x:-20,y:0},{t:'/',x:22,y:12}],turns:[[-12,16,0],[-12,-12,1],[12,-12,2]],cup:[12,14],lights:[[-12,2],[0,-12]]},
+ {name:'Out and back',hint:'Walls slide while the ball rolls. Bring the slanted one in once the ball has passed.',start:[-28,0],dir:'E',speed:14,walls:[{t:'|',x:10,y:14},{t:'/',x:-10,y:12}],turns:[[26,0,0],[-8,0,1]],cup:[-8,-16],lights:[[18,0]],late:[1],live:1},
+ {name:'One wall, two turns',hint:'Use the wall, then carry it round the ball and use it again. It cannot pass through.',start:[-28,-16],dir:'E',speed:12,walls:[{t:'/',x:4,y:0}],turns:[[-8,-16,0],[-8,14,0]],cup:[24,14],live:1},
+ {name:'Staircase',hint:'Four turns, two walls. Try both hands.',start:[-28,-18],dir:'E',speed:11,walls:[{t:'/',x:0,y:8},{t:'/',x:20,y:-6}],turns:[[-16,-18,0],[-16,0,1],[4,0,0],[4,16,1]],cup:[26,16],live:1},
+ {name:'Threading',hint:'Keep your fingers clear of the ball. One touch and it is gone.',start:[-28,14],dir:'E',speed:12,walls:[{t:'\\',x:-20,y:-8},{t:'/',x:6,y:4}],turns:[[-8,14,0],[-8,-14,0],[16,-14,1]],cup:[16,14],lights:[[-8,0],[4,-14]],holes:[[-16,0],[4,-4],[24,0]],live:1},
+ {name:'The long way round',hint:'One of each slant is all you need. After this, it never ends.',start:[-28,-14],dir:'E',speed:12,walls:[{t:'/',x:0,y:4},{t:'\\',x:-14,y:4}],turns:[[20,-14,0],[20,14,1],[-20,14,0]],cup:[-20,-6],lights:[[20,0],[0,14]],holes:[[4,-4]],fixed:[{t:'-',x:-6,y:-6,L:8}],live:1},
+];
+
+function rng(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+// Draws a random solution first, hides it by scattering the walls, then plays it through to prove it works.
+function draft(n,r,ease){
+  const pick=a=>a[Math.floor(r()*a.length)],g=(a,b)=>a+4*Math.floor(r()*((b-a)/4+1));
+  const turnsN=Math.max(2,Math.min(6,2+Math.floor(n/3))-ease),reuse=Math.max(0,Math.min(turnsN-1,3,Math.floor(n/3))-ease);
+  const speed=Math.min(22,12+n*.45),dir=pick(['E','W','N','S']);
+  const start={E:[-28,g(-16,16)],W:[28,g(-16,16)],N:[g(-24,24),-18],S:[g(-24,24),18]}[dir];
+  const walls=[],turns=[],segs=[],late=[];let p=start,d=DIR[dir],reused=0;
+  for(let i=0;i<=turnsN;i++){
+    const last=i===turnsN,len=(i&&reuse?16:12)+4*Math.floor(r()*8),q=[p[0]+d[0]*len,p[1]+d[1]*len];
+    if(Math.abs(q[0])>(last?28:24)||Math.abs(q[1])>(last?18:16))return null;
+    segs.push([p,q]);p=q;if(last)break;
+    let t=n>5&&r()<.12?(d[0]?'|':'-'):pick(['/','\\']);
+    let c=reused<reuse?walls.findIndex(w=>w.t===t&&w.last<i):-1;
+    if(c>=0)reused++;else{c=walls.push({t})-1;if(i&&/[|-]/.test(walls[turns[i-1][2]].t))late.push(c)}
+    walls[c].last=i;turns.push([...q,c]);d=wallAt(t,d,q).d;
+  }
+  if(reused!==reuse||walls.length>4)return null;
+  if(turns.some((a,i)=>turns.some((b,j)=>j<i&&a[2]!==b[2]&&dist(a[0],a[1],b[0],b[1])<7)))return null; // two walls on one spot are hard to grab apart
+  const cup=p,near=(x,y)=>Math.min(...segs.map(([a,b])=>{const l=dist(...a,...b),k=Math.max(0,Math.min(l,((x-a[0])*(b[0]-a[0])+(y-a[1])*(b[1]-a[1]))/l));return dist(x,y,a[0]+(b[0]-a[0])*k/l,a[1]+(b[1]-a[1])*k/l)}));
+  if(dist(...cup,...start)<8||turns.some(t=>dist(t[0],t[1],...cup)<8))return null;
+  const lights=[],nl=Math.min(turnsN-1,1+Math.floor(n/4));
+  for(let k=0;k<30&&lights.length<nl;k++){const[a,b]=pick(segs.slice(1)),f=.35+r()*.3,l=[Math.round(a[0]+(b[0]-a[0])*f),Math.round(a[1]+(b[1]-a[1])*f)];
+    if([...lights,cup,...turns].every(o=>dist(o[0],o[1],...l)>5.5))lights.push(l)}
+  const holes=[],nh=n<2?0:Math.min(5,1+Math.floor(n/3));
+  for(let k=0;k<60&&holes.length<nh;k++){const h=[g(-28,28),g(-16,16)];if(near(...h)>5.5&&holes.every(o=>dist(...o,...h)>7))holes.push(h)}
+  const fixed=[],nf=n<4?0:Math.min(3,Math.floor(n/4));
+  for(let k=0;k<60&&fixed.length<nf;k++){const f={t:pick(['|','-','/','\\']),x:g(-24,24),y:g(-16,16),L:8};if(near(f.x,f.y)>7.5&&[...holes,...fixed.map(o=>[o.x,o.y])].every(o=>dist(...o,f.x,f.y)>7))fixed.push(f)}
+  for(const w of walls){let ok=false;for(let k=0;k<60&&!ok;k++){w.x=g(-24,24);w.y=g(-16,16);
+    ok=dist(w.x,w.y,...start)>9&&dist(w.x,w.y,...cup)>9&&[...holes,...lights].every(o=>dist(...o,w.x,w.y)>5)&&[...fixed,...walls].every(o=>o===w||o.x===undefined||dist(o.x,o.y,w.x,w.y)>9)}
+    if(!ok)return null}
+  return{start,dir,speed,walls:walls.map(({t,x,y})=>({t,x,y})),turns,cup,lights,holes,fixed,late,name:'Board '+n,live:reuse||late.length?1:0};
+}
+function*search(n,seed){                                   // pauses often, so it can run between frames
+  for(let a=0;a<20000;a++){const L=draft(n,rng((seed*7919+n*104729+a*31)|0),Math.floor(a/5000));if(L&&idleLoses(L)&&(L.sides=yield*solving(L))){L.tries=a+1;return L}if(a%20===0)yield}
+  return{...LEVELS[2],speed:12,name:'Board '+n};            // a proven board, should the search ever run dry
+}
+const generate=(n,seed)=>drain(search(n,seed));
+
+/* ============ 3. GAME ============ */
+const store={get(k,d){try{return JSON.parse(localStorage.getItem('notouch.'+k))??d}catch{return d}},set(k,v){try{localStorage.setItem('notouch.'+k,JSON.stringify(v))}catch{}}};
+const G={i:0,world:null,after:0,best:store.get('best',0),run:null,fresh:true,firstTry:true,msg:''};
+const DONE=LEVELS.length;
+const endless=()=>G.i===DONE;
+function load(i){G.i=Math.max(0,Math.min(DONE,i));store.set('level',G.i);G.run=endless()?{n:1,balls:3,score:0,seed:Math.floor(Math.random()*1e9),over:false}:null;setBoard()}
+let ahead=null;                                             // the next endless board, prepared while this one is played
+function prepare(){if(!G.run)return;const n=G.run.n+1,seed=G.run.seed;if(!ahead||ahead.n!==n||ahead.seed!==seed)ahead={n,seed,g:search(n,seed),L:null};
+  const t=performance.now();while(!ahead.L&&performance.now()-t<2){const q=ahead.g.next();if(q.done)ahead.L=q.value}}
+function endlessBoard(){const{n,seed}=G.run,a=ahead;if(a&&a.n===n&&a.seed===seed)return a.L||drain(a.g);return generate(n,seed)}
+function setBoard(){const L=endless()?endlessBoard():LEVELS[G.i];G.world=newWorld(L);G.firstTry=true;G.msg='';hands.forEach(h=>h.grab=null);buildBoard();clearTrail();say()}
+function lose(why){const w=G.world;w.state='lost';w.why=why;G.after=.55;G.firstTry=false;sfx('lost');
+  G.msg={hole:'Down the hole.',edge:'Off the edge.',touch:'You touched it!',quit:'Ball given up.'}[why];
+  if(G.run){G.run.balls--;if(G.run.balls<=0){G.run.over=true;G.newBest=G.run.score>G.best;if(G.newBest){G.best=G.run.score;store.set('best',G.best)}}}
+  say()}
+function win(){G.after=1.1;sfx('won');G.msg='In the cup!';
+  if(G.run){const pts=100+G.run.n*10+(G.firstTry?50:0);G.run.score+=pts;G.msg='+'+pts+(G.firstTry?' with a first-try bonus':'');if(G.run.n%5===0){G.run.balls++;G.msg+=', and a spare ball'}}
+  say()}
+function go(){const w=G.world;
+  if(G.run?.over){load(DONE);return}
+  if(w.state==='won')return next();
+  if(w.state==='roll'){if(G.run){lose('quit');return}G.firstTry=false}
+  resetBall(w);clearTrail();w.state='roll';G.msg='';sfx('go');say()}
+function resetWalls(){const w=G.world;if(w.state==='won'||G.run?.over)return;
+  if(w.state==='roll'){if(G.run){lose('quit');if(G.run.over)return}resetBall(w)}
+  hands.forEach(h=>h.grab=null);w.walls.forEach(q=>{q.x=q.hx;q.y=q.hy});say()}
+function next(){if(endless()){G.run.n++;setBoard()}else load(G.i+1)}
+function event(k,x){if(k==='won')win();else if(k==='lost')lose(G.world.why);else sfx(k)}
+function update(dt){const w=G.world;
+  for(const h of hands)processHand(h,dt);
+  if(w.state==='roll'){w.acc+=Math.min(dt,.1);while(w.acc>=DT&&w.state==='roll'){w.acc-=DT;step(w,event)}trail(w.p)}
+  else if(G.after>0){G.after-=dt;if(G.after<=0){if(w.state==='won')next();else if(w.state==='lost'&&!G.run?.over){resetBall(w);say()}}}
+}
+function lines(){const w=G.world,L=w.L;let t,h;
+  if(G.run){t=G.run.over?'Run over: '+G.run.score:'Endless board '+G.run.n;
+    h=G.run.over?(G.newBest?'A new best! ':'Best '+G.best+'. ')+'Press Go for a new run.':`Score ${G.run.score}, best ${G.best}, balls left ${G.run.balls}. `+(G.msg||(w.state==='ready'?(L.live?'Fewer walls than turns: keep them moving.':'Set the walls, then press Go.'):''))}
+  else{t=`${G.i+1}. ${L.name}`;h=G.msg?G.msg+(w.state==='won'?'':' '+L.hint):L.hint}
+  return[t,h]}
+
+/* Hands. A mouse, a finger on glass and a tracked hand all become the same thing:
+   {pinch, p:[x,y,height], tips:[[x,y,height]...]} in board centimetres. */
+const hands=[];
+const segDist=(q,x,y)=>{const a=x-q.x,b=y-q.y,k=Math.max(-q.L/2,Math.min(q.L/2,a*q.u[0]+b*q.u[1]));return dist(a,b,q.u[0]*k,q.u[1]*k)};
+function nearestWall(x,y,held){let b=null,m=3.6;for(const q of G.world.walls){if(q.fixed||hands.some(h=>h.grab?.q===q&&h!==held))continue;const d=segDist(q,x,y);if(d<m){m=d;b=q}}return b}
+function processHand(h,dt){
+  h.near=null;if(!h.on){h.grab=null;h.was=false;return}
+  const[x,y,z]=h.p,w=G.world,free=!(w.state==='won'||G.run?.over);
+  if(free&&!h.grab&&z<9)h.near=nearestWall(x,y,h);
+  if(h.pinch&&!h.was&&h.near){const q=h.near;h.grab={q,ox:q.x-x,oy:q.y-y,x:q.x,y:q.y};sfx('grab')}
+  if(!h.pinch||!free)h.grab=null;
+  if(h.grab){const g=h.grab,tx=x+g.ox,ty=y+g.oy,k=h.raw?1:Math.min(1,(.25+.25*dist(g.x,g.y,tx,ty))*dt*72); // calms a shaky hand, keeps up with a fast one
+    g.x+=(tx-g.x)*k;g.y+=(ty-g.y)*k;moveWall(w,g.q,g.x,g.y)}
+  h.was=h.pinch;
+  if(w.state==='roll')for(const t of h.tips){                // fingers gripping a wall are safe; anything else near the ball is a touch
+    if(Math.hypot(t[0]-w.p[0],t[1]-w.p[1],t[2]-R)<R+.9&&!(h.grab&&segDist(h.grab.q,t[0],t[1])<3)){lose('touch');break}}
+}
+
+/* ============ 4. SOUND ============ */
+let AC=null;const wake=()=>{try{AC??=new AudioContext();if(AC.state==='suspended')AC.resume().catch(()=>{})}catch{}};
+function tone(f,t=0,len=.18,type='triangle',v=.12,to=f){if(!AC||AC.state!=='running')return;const o=AC.createOscillator(),g=AC.createGain(),n=AC.currentTime+t;o.type=type;o.frequency.setValueAtTime(f,n);o.frequency.exponentialRampToValueAtTime(to,n+len);g.gain.setValueAtTime(v,n);g.gain.exponentialRampToValueAtTime(.0001,n+len);o.connect(g).connect(AC.destination);o.start(n);o.stop(n+len)}
+const SCALE=[392,440,523,587,659,784,880,1047];
+function sfx(k){if(k==='bounce')tone(SCALE[Math.min(7,G.world.bounces-1)]);else if(k==='light'){tone(1047,0,.3,'sine');tone(1568,.06,.3,'sine')}
+  else if(k==='won')[523,659,784,1047].forEach((f,i)=>tone(f,i*.08,.3));else if(k==='lost')tone(260,0,.4,'triangle',.16,70);
+  else if(k==='go')tone(330,0,.15,'triangle',.12,520);else if(k==='grab')tone(700,0,.05,'sine',.06)}
+
+/* ============ 5. DRAWING ============ */
+const stage=document.getElementById('stage'),$=i=>document.getElementById(i);
+const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
+renderer.setPixelRatio(Math.min(2,devicePixelRatio));renderer.setClearColor(0,0);renderer.xr.enabled=true;renderer.xr.setReferenceSpaceType('local-floor');stage.append(renderer.domElement);
+const scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(32,1,.05,20);
+scene.add(new THREE.HemisphereLight(0xffffff,0xc9b8d8,2.1));const sun=new THREE.DirectionalLight(0xffffff,1.9);sun.position.set(-.5,1.4,.5);scene.add(sun);
+const root=new THREE.Group();root.scale.setScalar(.01);scene.add(root);       // inside root: centimetres, (x, height, -y)
+const items=new THREE.Group();root.add(items);
+const mat=(c,o={})=>new THREE.MeshLambertMaterial({color:c,...o}),flat=(c,o={})=>new THREE.MeshBasicMaterial({color:c,...o});
+const put=(m,x,y,z=0,to=root)=>{m.position.set(x,z,-y);to.add(m);return m};
+const disc=(r,m,x,y,z,to)=>{const o=put(new THREE.Mesh(new THREE.CircleGeometry(r,40),m),x,y,z,to);o.rotation.x=-Math.PI/2;return o};
+function rounded(w,h,r){const s=new THREE.Shape();s.moveTo(-w/2+r,-h/2);s.lineTo(w/2-r,-h/2);s.absarc(w/2-r,-h/2+r,r,-Math.PI/2,0);s.lineTo(w/2,h/2-r);s.absarc(w/2-r,h/2-r,r,0,Math.PI/2);s.lineTo(-w/2+r,h/2);s.absarc(-w/2+r,h/2-r,r,Math.PI/2,Math.PI);s.lineTo(-w/2,-h/2+r);s.absarc(-w/2+r,-h/2+r,r,Math.PI,Math.PI*1.5);return s}
+const slab=(w,h,t,r,m)=>{const o=new THREE.Mesh(new THREE.ExtrudeGeometry(rounded(w,h,r),{depth:t,bevelEnabled:false,curveSegments:10}),m);o.rotation.x=-Math.PI/2;return o};
+const C={board:0x2f62d9,rim:0x1b3d9c,wall:0xffcf2e,fixed:0xf4f1ff,ball:0xff4a36,cup:0xffffff,hole:0x0d1638};
+put(slab(W+3,H+3,1,2.5,mat(C.rim)),0,0,-1.1);put(slab(W,H,.1,1.2,mat(C.board)),0,0,-.1);
+{const n=15*10,m=new THREE.InstancedMesh(new THREE.CircleGeometry(.16,8),flat(0x7ea2f7),n),o=new THREE.Object3D();o.rotation.x=-Math.PI/2;let k=0;for(let i=0;i<15;i++)for(let j=0;j<10;j++){o.position.set(-28+i*4,.02,-18+j*4);o.updateMatrix();m.setMatrixAt(k++,o.matrix)}root.add(m)}
+const TR=500,trailMesh=new THREE.InstancedMesh(new THREE.CircleGeometry(.24,10),flat(0xffb3a8),TR);trailMesh.frustumCulled=false;root.add(trailMesh);
+let trailN=0,trailAt=null;const tmp=new THREE.Object3D();tmp.rotation.x=-Math.PI/2;
+function clearTrail(){trailN=0;trailMesh.count=0;trailAt=null}
+function trail(p){if(trailAt&&dist(...trailAt,...p)<1.6||trailN>=TR)return;trailAt=[...p];tmp.position.set(p[0],.05,-p[1]);tmp.updateMatrix();trailMesh.setMatrixAt(trailN++,tmp.matrix);trailMesh.count=trailN;trailMesh.instanceMatrix.needsUpdate=true}
+
+function canvasTex(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;return{c,x:c.getContext('2d'),t}}
+const ballTex=canvasTex(128,64);ballTex.x.fillStyle='#ff4a36';ballTex.x.fillRect(0,0,128,64);ballTex.x.fillStyle='#fff';ballTex.x.fillRect(0,26,128,12);
+const ball=new THREE.Mesh(new THREE.SphereGeometry(R,28,18),new THREE.MeshLambertMaterial({map:ballTex.t}));root.add(ball);
+const ballShade=disc(R*1.05,flat(0x12276b,{transparent:true,opacity:.45,depthWrite:false}),0,0,.06);
+const arrow=new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape([new THREE.Vector2(0,1.3),new THREE.Vector2(2.2,0),new THREE.Vector2(0,-1.3)])),flat(0xffffff));root.add(arrow);
+
+let view={walls:[],lights:[],cup:null};
+function buildBoard(){
+  items.traverse(o=>{o.geometry?.dispose();o.material?.dispose?.()});items.clear();const w=G.world,L=w.L;view={walls:[],lights:[]};
+  for(const h of L.holes||[]){disc(HOLE_R+.35,flat(0x18327f),...h,.03,items);disc(HOLE_R,flat(C.hole),...h,.04,items)}
+  disc(CUP_R+.5,flat(C.cup),...L.cup,.03,items);view.cup=disc(CUP_R-.2,flat(C.hole),...L.cup,.045,items);
+  view.flag=new THREE.Group();put(view.flag,L.cup[0],L.cup[1],0,items);
+  const pole=new THREE.Mesh(new THREE.CylinderGeometry(.12,.12,6,8),mat(0xffffff));pole.position.set(0,3,-CUP_R-.2);
+  const fl=new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape([new THREE.Vector2(0,0),new THREE.Vector2(3,-1),new THREE.Vector2(0,-2)])),mat(C.ball,{side:2}));fl.position.set(0,6,-CUP_R-.2);view.flag.add(pole,fl);
+  for(const l of L.lights||[]){const g=new THREE.Group();put(g,l[0],l[1],0,items);const s=new THREE.Mesh(new THREE.OctahedronGeometry(.95),flat(0xfff3a6));s.position.y=1.5;const r=new THREE.Mesh(new THREE.RingGeometry(1.5,1.75,32),flat(0xfff3a6));r.rotation.x=-Math.PI/2;r.position.y=.05;g.add(s,r);view.lights.push({s,r})}
+  for(const q of w.walls){const g=new THREE.Group();g.rotation.y=ANG[q.t];items.add(g);const m=mat(q.fixed?C.fixed:C.wall),h=q.fixed?1.6:2;
+    const b=slab(q.L,THICK,h,.5,m);b.position.y=.08;const s=slab(q.L+.7,THICK+.9,.02,.9,flat(0x12276b,{transparent:true,opacity:.35,depthWrite:false}));s.position.y=.05;g.add(b,s);
+    if(!q.fixed){const k=new THREE.Mesh(new THREE.CylinderGeometry(1,1.15,1.1,24),m);k.position.y=h+.5;g.add(k)}
+    view.walls.push({q,g,m})}
+}
+/* Things only the headset needs: words behind the board, pucks in front of it, a bar to move it. */
+const xrUI=new THREE.Group();root.add(xrUI);xrUI.visible=false;
+const panel=canvasTex(1024,320),panelMesh=new THREE.Mesh(new THREE.PlaneGeometry(48,15),new THREE.MeshBasicMaterial({map:panel.t,transparent:true}));panelMesh.position.set(0,9.5,-H/2-6);panelMesh.rotation.x=-.3;xrUI.add(panelMesh);
+const FONT='Fredoka,"Trebuchet MS",sans-serif';
+function wrap(x,s,w){const o=[];let l='';for(const k of s.split(' ')){const t=l?l+' '+k:k;if(x.measureText(t).width>w&&l){o.push(l);l=k}else l=t}o.push(l);return o}
+function puck(label,x,r,col,ink,fn){const g=new THREE.Group();g.position.set(x,0,H/2+7);const m=mat(col),b=new THREE.Mesh(new THREE.CylinderGeometry(r,r,1,40),m);b.position.y=-.5;
+  const t=canvasTex(256,256);t.x.fillStyle=ink;t.x.textAlign='center';t.x.textBaseline='middle';const p=new THREE.Mesh(new THREE.PlaneGeometry(r*1.8,r*1.8),new THREE.MeshBasicMaterial({map:t.t,transparent:true}));p.rotation.x=-Math.PI/2;p.position.y=.05;g.add(b,p);xrUI.add(g);
+  const o={g,x,y:-H/2-7,r,fn,label:'',ink,set(s){if(s===o.label)return;o.label=s;t.x.clearRect(0,0,256,256);t.x.fillStyle=ink;const ls=s.split('\n');t.x.font=`600 ${ls.length>1||s.length>4?62:92}px ${FONT}`;ls.forEach((l,i)=>t.x.fillText(l,128,132+(i-(ls.length-1)/2)*66));t.t.needsUpdate=true}};o.set(label);return o}
+const pucks=[puck('Back',-25,3.2,0xffffff,'#2a1530',()=>load(G.i-1)),puck('Reset\nwalls',-12.5,3.6,0xffffff,'#2a1530',resetWalls),puck('Go',0,4.6,0xc92d1e,'#ffffff',go),puck('Next',25,3.2,0xffffff,'#2a1530',()=>{if(!endless())load(G.i+1)})];
+const bar=new THREE.Mesh(new THREE.CapsuleGeometry(1.1,10,6,14),mat(0xffcf2e));bar.rotation.x=Math.PI/2;bar.position.set(-W/2-6,1,0);xrUI.add(bar);
+{const t=canvasTex(256,96);t.x.fillStyle='#fff';t.x.font=`600 58px ${FONT}`;t.x.textAlign='center';t.x.fillText('Move',128,66);t.x.globalCompositeOperation='destination-over';t.x.fillStyle='#2a1530';t.x.beginPath();t.x.roundRect(28,6,200,84,40);t.x.fill();const m=new THREE.Mesh(new THREE.PlaneGeometry(7,2.6),new THREE.MeshBasicMaterial({map:t.t,transparent:true}));m.rotation.x=-.9;m.position.set(-W/2-6,1.5,9.5);xrUI.add(m)}
+
+let said='';
+function say(){const[t,h]=lines(),rolling=G.world.state==='roll',goLabel=G.run?.over?'New run':rolling?'Retry':'Go';
+  $('ttl').textContent=t;$('hint').textContent=h;$('go').textContent=goLabel;[...$('lv').children].forEach((b,i)=>b.setAttribute('aria-current',i===G.i));
+  pucks[2].set(goLabel.replace(' ','\n'));pucks[0].g.visible=G.i>0;pucks[3].g.visible=!endless();
+  const warn=XR.on&&!hands.some(q=>q.on)?'Put the controllers down and hold up your hands.':h,key=t+warn;if(key===said)return;said=key;
+  const x=panel.x;x.clearRect(0,0,1024,320);x.fillStyle='#fff4ee';x.beginPath();x.roundRect(4,4,1016,312,44);x.fill();x.fillStyle='#2a1530';x.textAlign='center';x.font=`600 68px ${FONT}`;x.fillText(t,512,88);x.font=`500 46px ${FONT}`;wrap(x,warn,930).slice(0,3).forEach((l,i)=>x.fillText(l,512,158+i*56));panel.t.needsUpdate=true}
+
+let lastBall=null;const qRoll=new THREE.Quaternion(),axis=new THREE.Vector3();
+function draw(dt,now){const w=G.world;
+  for(const v of view.walls){const held=hands.some(h=>h.grab?.q===v.q),near=hands.some(h=>h.near===v.q);v.q.hit=Math.max(0,v.q.hit-dt*5);v.g.position.set(v.q.x,held?.25:0,-v.q.y);v.m.emissive.setHex(0xffffff);v.m.emissiveIntensity=v.q.hit*.5+(held?.28:near?.14:0)}
+  view.lights.forEach((l,i)=>{const on=w.lights[i];l.s.visible=!on;l.s.rotation.y=now*1.5;l.r.material.color.setHex(on?0x6f95f0:0xfff3a6)});
+  const open=w.lights.every(Boolean);view.cup.material.color.setHex(open?C.hole:0x9db4f3);view.flag.visible=open;view.cup.scale.setScalar(open&&w.state==='roll'&&!calm?1+.05*Math.sin(now*8):1);
+  const lost=w.state==='lost',won=w.state==='won',sink=lost?Math.max(0,G.after/.55):won?Math.max(0,1-(1.1-G.after)*5):1;
+  ball.visible=ballShade.visible=sink>0&&!(lost&&G.after<=0);ball.scale.setScalar(Math.max(.001,w.why==='touch'&&lost?1+(1-sink)*.8:sink));
+  if(won){w.p[0]+=(w.L.cup[0]-w.p[0])*Math.min(1,dt*14);w.p[1]+=(w.L.cup[1]-w.p[1])*Math.min(1,dt*14)}
+  if(lastBall&&w.state==='roll'){const dx=w.p[0]-lastBall[0],dy=w.p[1]-lastBall[1],m=Math.hypot(dx,dy);if(m>1e-6&&m<8){axis.set(-dy/m,0,-dx/m);ball.quaternion.premultiply(qRoll.setFromAxisAngle(axis,m/R))}}
+  lastBall=[...w.p];ball.position.set(w.p[0],R*(won?sink:1),-w.p[1]);ballShade.position.set(w.p[0]+.25,.06,-w.p[1]+.1);ballShade.material.opacity=.45*sink;
+  arrow.visible=w.state==='ready'&&!G.run?.over;const d=w.d;arrow.rotation.set(-Math.PI/2,0,Math.atan2(d[1],d[0]));const off=2.4+(calm?0:.5*Math.sin(now*5));arrow.position.set(w.p[0]+d[0]*off,.08,-(w.p[1]+d[1]*off));
+}
+const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* Laptop preview: a camera that always frames the whole board. */
+function fit(){if(renderer.xr.isPresenting)return;const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;renderer.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix();
+  const v=new THREE.Vector3(),pts=[];for(const x of[-1,1])for(const y of[-1,1])for(const z of[-1,6])pts.push([x*(W/2+2.5)/100,z/100,y*(H/2+2.5)/100]);
+  root.position.set(0,0,0);root.rotation.set(0,0,0);root.updateMatrixWorld();
+  for(let D=.6;D<8;D+=.03){cam.position.set(0,D*.88,D*.475);cam.lookAt(0,0,.01);cam.updateMatrixWorld();if(pts.every(p=>{v.set(...p).project(cam);return Math.abs(v.x)<.98&&Math.abs(v.y)<.98}))break}}
+const resizer=new ResizeObserver(fit);resizer.observe(stage);
+const ray=new THREE.Raycaster(),ndc=new THREE.Vector2(),hitP=new THREE.Vector3(),plane=new THREE.Plane(new THREE.Vector3(0,1,0),-.01);
+const mouse=new Map();
+function aim(e,h){const b=renderer.domElement.getBoundingClientRect();ndc.set((e.clientX-b.left)/b.width*2-1,1-(e.clientY-b.top)/b.height*2);ray.setFromCamera(ndc,cam);if(ray.ray.intersectPlane(plane,hitP)){h.p=[hitP.x*100,-hitP.z*100,1];h.tips=h.pinch?[h.p]:[]}}
+const cv=renderer.domElement;
+const hand=e=>{let h=mouse.get(e.pointerId);if(!h){h={raw:true,on:true,pinch:false,p:[99,99,1],tips:[]};mouse.set(e.pointerId,h);hands.push(h)}return h};
+const drop=e=>{const h=mouse.get(e.pointerId);if(h){mouse.delete(e.pointerId);hands.splice(hands.indexOf(h),1)}};
+cv.addEventListener('pointerdown',e=>{if(XR.on)return;wake();try{cv.setPointerCapture(e.pointerId)}catch{}const h=hand(e);h.pinch=true;aim(e,h);processHand(h,.016)});
+cv.addEventListener('pointermove',e=>{if(XR.on)return;aim(e,hand(e))});
+cv.addEventListener('pointerup',e=>{const h=hand(e);aim(e,h);if(h.grab)processHand(h,.016);h.pinch=false;h.tips=[];if(e.pointerType!=='mouse')drop(e)});
+cv.addEventListener('pointercancel',drop);cv.addEventListener('pointerleave',e=>{if(!hand(e).pinch)drop(e)});
+$('go').onclick=()=>{wake();go()};$('reset').onclick=resetWalls;
+$('lv').innerHTML=[...LEVELS.map((l,i)=>`<button aria-label="Level ${i+1}">${i+1}</button>`),'<button>Endless</button>'].join('');[...$('lv').children].forEach((b,i)=>b.onclick=()=>load(i));
+addEventListener('keydown',e=>{if(e.target.closest?.('button')&&(e.key===' '||e.key==='Enter'))return;if(e.key===' '){e.preventDefault();wake();go()}else if(e.key==='r')resetWalls()});
+
+/* ============ 6. HEADSET ============ */
+const XR={on:false,placed:false,t:0,known:false,h:[]};
+const BONES=[['wrist','thumb-metacarpal','thumb-phalanx-proximal','thumb-phalanx-distal','thumb-tip'],...['index','middle','ring','pinky'].map(f=>['wrist',`${f}-finger-metacarpal`,`${f}-finger-phalanx-proximal`,`${f}-finger-phalanx-intermediate`,`${f}-finger-phalanx-distal`,`${f}-finger-tip`])];
+// Invisible hands that punch a hole in the picture, so real fingers show in front of the board instead of behind it.
+const maskMat=new THREE.MeshBasicMaterial({colorWrite:false});
+const newXrHand=()=>{const mask=new THREE.InstancedMesh(new THREE.SphereGeometry(1,10,8),maskMat,110);mask.frustumCulled=false;mask.renderOrder=-10;mask.count=0;scene.add(mask);
+  const dot=new THREE.Mesh(new THREE.SphereGeometry(.004,12,10),flat(0xffffff));dot.visible=false;scene.add(dot);
+  return{on:false,pinch:false,p:[99,99,99],tips:[],mask,dot,lost:0,armed:false,world:new THREE.Vector3()}};
+XR.h=[newXrHand(),newXrHand()];
+const v3=o=>new THREE.Vector3(o.x,o.y,o.z),local=v=>{const q=root.worldToLocal(v.clone());return[q.x,-q.z,q.y]};
+const m4=new THREE.Matrix4();
+function readHand(h,src,frame,ref,dt){
+  const J=new Map();if(src?.hand)for(const c of BONES)for(const n of c)if(!J.has(n)){const j=src.hand.get(n),p=j&&frame.getJointPose(j,ref);if(p)J.set(n,{v:v3(p.transform.position),r:p.radius||.008})}
+  const a=J.get('thumb-tip'),b=J.get('index-finger-tip'),was=h.on;
+  if(!a||!b){h.lost+=dt;h.mask.count=0;h.dot.visible=false;if(h.lost>.25){h.on=false;h.pinch=false;h.tips=[];h.carry=null}if(was!==h.on)say();return}
+  h.lost=0;h.on=true;if(!was)say();
+  const gap=a.v.distanceTo(b.v);h.pinch=h.pinch?gap<.034:gap<.02;
+  h.world.copy(a.v).add(b.v).multiplyScalar(.5);h.p=local(h.world);h.dot.visible=true;h.dot.position.copy(h.world);h.dot.material.color.setHex(h.pinch?0xffcf2e:0xffffff);
+  h.tips=['thumb-tip','index-finger-tip','middle-finger-tip'].map(n=>J.get(n)).filter(Boolean).map(j=>local(j.v));
+  let k=0;for(const c of BONES)for(let i=1;i<c.length;i++){const p=J.get(c[i-1]),q=J.get(c[i]);if(!p||!q)continue;for(let s=1;s<=4;s++){const f=s/4,r=(p.r+(q.r-p.r)*f)*1.12;m4.makeScale(r,r,r).setPosition(p.v.x+(q.v.x-p.v.x)*f,p.v.y+(q.v.y-p.v.y)*f,p.v.z+(q.v.z-p.v.z)*f);h.mask.setMatrixAt(k++,m4)}}
+  h.mask.count=k;h.mask.instanceMatrix.needsUpdate=true;
+  // Pucks: poke one from above, or pinch it.
+  const T=local(b.v),over=(p)=>pucks.find(o=>o.g.visible&&dist(p[0],p[1],o.x,o.y)<o.r+.6);
+  const free=h.armed;if(T[2]>3)h.armed=true;let o=null;
+  if(T[2]<1.6){if(free&&!h.grab&&!h.pinch)o=over(T);h.armed=false}
+  if(h.pinch&&!h.held&&h.p[2]<6&&!h.near)o=over(h.p);
+  if(o&&XR.t-(XR.pressed||-9)>.45){XR.pressed=XR.t;o.g.position.y=-.7;setTimeout(()=>o.g.position.y=0,140);o.fn()}
+  // The bar moves the whole board.
+  if(h.pinch&&!h.held&&Math.abs(h.p[0]+W/2+6)<4&&Math.abs(h.p[1])<9&&Math.abs(h.p[2]-1)<5){h.carry=root.position.clone().sub(h.world);XR.known=true}
+  if(!h.pinch&&h.carry){h.carry=null;const y=XR.table?.y;if(y!==undefined&&Math.abs(root.position.y-y)<.06)root.position.y=y}
+  if(h.carry)root.position.copy(h.world).add(h.carry);
+  h.held=h.pinch;
+}
+const LIFT=.012;                                             // the board is 1 cm thick and rests on the table
+function findTable(frame,ref,eye,fwd){let best=null;
+  for(const p of frame.detectedPlanes||[]){if(p.orientation&&p.orientation!=='horizontal')continue;const pose=frame.getPose(p.planeSpace,ref);if(!pose)continue;
+    const named=/table|desk/.test(p.semanticLabel||''),y=pose.transform.position.y;if(!named&&(p.semanticLabel||y<.45||y>1.15))continue;if(y>eye.y-.15)continue;
+    const M=new THREE.Matrix4().fromArray(pose.transform.matrix),inv=M.clone().invert(),xs=p.polygon.map(q=>q.x),zs=p.polygon.map(q=>q.z);
+    const want=eye.clone().addScaledVector(fwd,.5).applyMatrix4(inv),cl=(v,a,m)=>{const lo=Math.min(...a)+m,hi=Math.max(...a)-m;return lo>hi?(lo+hi)/2:Math.max(lo,Math.min(hi,v))};
+    const at=new THREE.Vector3(cl(want.x,xs,.3),0,cl(want.z,zs,.3)).applyMatrix4(M),d=Math.hypot(at.x-eye.x,at.z-eye.z);
+    if(d<1.3&&(!best||d-(named?1:0)<best.s))best={s:d-(named?1:0),at,y:at.y+LIFT}}
+  return best}
+function place(frame,ref){const vp=frame.getViewerPose(ref);if(!vp)return;
+  const eye=v3(vp.transform.position),q=vp.transform.orientation,fwd=new THREE.Vector3(0,0,-1).applyQuaternion(new THREE.Quaternion(q.x,q.y,q.z,q.w));fwd.y=0;if(fwd.lengthSq()<1e-4)fwd.set(0,0,-1);fwd.normalize();
+  const face=(x,z)=>{root.rotation.set(0,Math.atan2(eye.x-x,eye.z-z),0)};
+  if(!XR.placed){const c=eye.clone().addScaledVector(fwd,.52);root.position.set(c.x,Math.max(.5,eye.y-.42),c.z);face(c.x,c.z);XR.placed=true}
+  const busy=XR.known||G.world.state==='roll'||hands.some(h=>h.grab||h.carry);
+  if(!XR.table&&!busy&&XR.t-(XR.look||0)>.5){XR.look=XR.t;const b=findTable(frame,ref,eye,fwd);if(b){XR.table=b;root.position.set(b.at.x,b.y,b.at.z);face(b.at.x,b.at.z)}}
+  root.updateMatrixWorld();
+}
+async function enter(){wake();const b=$('xr');b.disabled=true;note('');
+  try{const mode=XR.mode,s=await navigator.xr.requestSession(mode,{requiredFeatures:['local-floor'],optionalFeatures:['hand-tracking','plane-detection']});
+    XR.on=true;XR.placed=false;XR.known=false;XR.table=null;XR.t=0;XR.look=0;hands.length=0;mouse.clear();hands.push(...XR.h);
+    s.addEventListener('end',()=>{XR.on=false;hands.length=0;xrUI.visible=false;XR.h.forEach(h=>{h.on=false;h.grab=null;h.carry=null;h.mask.count=0;h.dot.visible=false});b.disabled=false;setTimeout(fit,60);say()});
+    await renderer.xr.setSession(s);if(mode!=='immersive-ar')renderer.setClearColor(0xffc9b5,1);
+    renderer.xr.getReferenceSpace()?.addEventListener?.('reset',()=>{XR.placed=false;XR.known=false;XR.table=null});
+    xrUI.visible=true;said='';say();
+  }catch(e){XR.on=false;b.disabled=false;note('The headset did not start: '+(e?.message||e)+'. Allow the hand tracking and spatial data requests, then try again.')}
+}
+const note=s=>$('xrnote').textContent=s;
+$('xr').onclick=enter;
+(async()=>{const pol=document.permissionsPolicy||document.featurePolicy;
+  if(!navigator.xr){note('Mouse preview: drag the yellow walls. Open this page in the Quest browser to play with your hands.');return}
+  const ok=async m=>{try{return await navigator.xr.isSessionSupported(m)}catch{return false}};
+  XR.mode=await ok('immersive-ar')?'immersive-ar':await ok('immersive-vr')?'immersive-vr':null;
+  if(XR.mode){$('xr').disabled=false;return}
+  note(pol?.allowsFeature&&!pol.allowsFeature('xr-spatial-tracking')&&/Quest|OculusBrowser/.test(navigator.userAgent)?'The site showing this page has blocked headset mode, so only the preview works here. Tell Claude “headset mode is blocked”.':'Mouse preview: drag the yellow walls. No headset was found on this device.');
+})();
+
+/* ============ 7. RUN ============ */
+let prev=0,auto=true;
+function tick(now,frame){const t=now/1000,dt=Math.min(.1,Math.max(0,t-prev));prev=t;
+  if(frame&&renderer.xr.isPresenting){const ref=renderer.xr.getReferenceSpace(),s=frame.session;XR.t+=dt;place(frame,ref);
+    const src=[...s.inputSources].filter(i=>i.hand);XR.h.forEach((h,i)=>readHand(h,src.find(q=>q.handedness===(i?'right':'left')),frame,ref,dt))}
+  if(auto)update(dt);prepare();draw(dt,t);renderer.render(scene,cam)}
+load(store.get('level',0));fit();renderer.setAnimationLoop(tick);
+document.fonts?.ready.then(()=>document.fonts.load(`600 40px Fredoka`)).then(()=>{said='';pucks.forEach(p=>{const l=p.label;p.label='';p.set(l)});say()}).catch(()=>{});
+// For the tests in test/.
+window.__nt={G,LEVELS,XR,hands,root,cam,generate,solve,idleLoses,planOf,playPlan,newWorld,step,moveWall,load,go,resetWalls,update,trailMesh,pucks,processHand,inside,THREE,manual(v){auto=!v}};
+</script></body></html>
