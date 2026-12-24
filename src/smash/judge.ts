@@ -46,6 +46,25 @@ function versions(text: string) {
 const closest = (guess: string, text: string) =>
   Math.min(...versions(text).map((version) => gap(guess, version)))
 
+/** The consonant sounds in order: "cop toat" and "cop tote" both give "kptt". */
+function sounds(text: string) {
+  return squash(text)
+    .replace(/ph/g, 'f')
+    .replace(/^kn|gn/g, 'n')
+    .replace(/wr/g, 'r')
+    .replace(/ck|q|c(?![eiyh])/g, 'k')
+    .replace(/c(?=[eiy])|z/g, 's')
+    .replace(/gh/g, '')
+    .replace(/([a-z])\1/g, '$1')
+    .replace(/[aeiouyw]/g, '')
+}
+
+/** Spelled differently, but it would sound right out loud. */
+function soundsRight(guess: string, target: string, ordinary: string) {
+  const heard = sounds(guess)
+  return heard.length > 1 && heard === sounds(target) && heard !== sounds(ordinary) && gap(guess, target) <= 0.5
+}
+
 const CLOSE = 0.2
 /** Made-up phrases have no official spelling, so they get more room. */
 const CLOSE_NONSENSE = 0.34
@@ -56,8 +75,9 @@ export function judge(card: SmashCard, texts: string[]): SmashResult {
     const right = [
       closest(texts[0] ?? '', first) <= CLOSE,
       // Repeating the ordinary phrase doesn't count as the swapped one.
-      closest(texts[1] ?? '', second) <= CLOSE_NONSENSE &&
-        gap(texts[1] ?? '', second) < gap(texts[1] ?? '', first),
+      (closest(texts[1] ?? '', second) <= CLOSE_NONSENSE &&
+        gap(texts[1] ?? '', second) < gap(texts[1] ?? '', first)) ||
+        soundsRight(texts[1] ?? '', second, first),
     ].filter(Boolean).length
     return right === 2 ? 'full' : right === 1 ? 'half' : 'miss'
   }

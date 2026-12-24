@@ -43,6 +43,11 @@ check(judge(card('Groot Beer'), ['root beer']) === 'half', 'root beer is only ha
 check(judge(card('Yonduolingo'), ['yondulingo']) === 'full', 'typo')
 check(judge(card('puck donned'), ['duck pond', 'puck dawned']) === 'full', 'sound-alike spelling')
 
+check(judge(card('cop tote'), ['topcoat', 'cop toat']) === 'full', 'spelled by ear')
+check(judge(card('cop tote'), ['top coat', 'top coat']) === 'half', 'not swapped')
+check(judge(card('stole sewn'), ['soul stone', 'stole sown']) === 'full', 'sown for sewn')
+check(judge(card('soul stone'), ['soul stone', 'sole stone']) === 'half', 'respelling the first phrase is not a swap')
+
 let now = 1_800_000_000_000
 const say = (room: SmashRoom, id: string, m: SmashMessage) => ok(applySmashMessage(room, id, m, now))
 let room = emptySmashRoom('tv', now)
