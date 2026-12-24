@@ -6,6 +6,10 @@ A place is named. Everyone drops a pin. When time is up, the map shows every gue
 
 **Dictionary** uses a TV (or a laptop plugged into one) as the host screen. Players join on their phones, write fake definitions for a strange word, then vote for the real one. Words live in `src/dict/words.ts`, rules and scoring in `src/dict/roomLogic.ts`.
 
+**Answer Smash** works the same way: two clues, one combined answer, plus spoonerisms and TV show rounds. Cards come from the private `ops-inbox` library. To refresh them, run `python3 scripts/import-cards.py path/to/ops-inbox/hog/content`.
+
+`src/party/` holds the parts both TV games share.
+
 The room layer (create a code, join on your own phone, host starts) is copied from [Artists](https://github.com/sethhyatt8/artists). Keep working on collage in that repo. This one is the games hub.
 
 Stack: React + Vite + TypeScript on GitHub Pages, with Firebase Realtime Database for live rooms.

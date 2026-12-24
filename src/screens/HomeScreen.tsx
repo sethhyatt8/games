@@ -7,7 +7,6 @@ import {
   normalizeRoomCode,
   sanitizeName,
 } from '../game/protocol'
-import { DICT_GAME_ID, DICT_MAX_PLAYERS } from '../dict/protocol'
 import { generateRoomCode } from '../game/roomCode'
 import type { RoomSession } from '../game/useGameRoom'
 
@@ -22,7 +21,8 @@ export function HomeScreen({ initialCode = '', onEnter }: HomeScreenProps) {
   const [mode, setMode] = useState<'choose' | 'join'>(initialCode ? 'join' : 'choose')
   const [gameId, setGameId] = useState<GameKind>('steven')
 
-  const onTv = mode === 'choose' && gameId === DICT_GAME_ID
+  const tvPlayers = GAMES.find((game) => game.id === gameId)?.tvPlayers
+  const onTv = mode === 'choose' && Boolean(tvPlayers)
 
   const cleanedName = useMemo(() => sanitizeName(name), [name])
   const cleanedCode = useMemo(() => normalizeRoomCode(code), [code])
@@ -136,7 +136,7 @@ export function HomeScreen({ initialCode = '', onEnter }: HomeScreenProps) {
       )}
 
       <p className="hint">
-        {mode === 'choose' ? `Up to ${onTv ? DICT_MAX_PLAYERS : MAX_PLAYERS} players. ` : ''}No accounts needed.
+        {mode === 'choose' ? `Up to ${tvPlayers ?? MAX_PLAYERS} players. ` : ''}No accounts needed.
       </p>
     </main>
   )

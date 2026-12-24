@@ -1,5 +1,4 @@
-import { useEffect, useMemo } from 'react'
-import qrcode from 'qrcode-generator'
+import { useEffect } from 'react'
 import {
   DICT_GAME_TITLE,
   DICT_MAX_PLAYERS,
@@ -9,9 +8,12 @@ import {
   WRITE_SECONDS_OPTIONS,
 } from '../dict/protocol'
 import { hasVoted, isAway, rankedPlayers, sortedPlayers, type DictRoom } from '../dict/roomLogic'
-import { revealProgress, secondsLeft, useStayAwake, useTick } from '../dict/hooks'
+import { revealProgress, secondsLeft } from '../dict/hooks'
+import { useStayAwake, useTick } from '../party/hooks'
 import { seenWordIds, useDictRoom } from '../dict/useDictRoom'
 import { wordById } from '../dict/words'
+import { listNames } from '../party/names'
+import { Choice, JoinPanel, Timer } from '../party/TvParts'
 
 export function DictTvScreen({ roomCode, onLeave }: { roomCode: string; onLeave: () => void }) {
   const { room, now, send, fatal, notice } = useDictRoom({ roomCode, name: 'TV', role: 'tv' })
@@ -187,13 +189,6 @@ type LobbyProps = {
 
 function Lobby({ room, roomCode, notice, send, onStart, onLeave }: LobbyProps) {
   const players = sortedPlayers(room)
-  const joinUrl = useMemo(() => {
-    const url = new URL(window.location.href)
-    url.search = `?room=${roomCode}`
-    url.hash = ''
-    return url.toString()
-  }, [roomCode])
-  const short = joinUrl.replace(/^https?:\/\//, '').replace(/(index\.html)?\?.*$/, '').replace(/\/$/, '')
   const missing = DICT_MIN_PLAYERS - players.length
 
   return (
@@ -201,15 +196,7 @@ function Lobby({ room, roomCode, notice, send, onStart, onLeave }: LobbyProps) {
       <section className="tv-join">
         <h1>{DICT_GAME_TITLE}</h1>
         <p className="tv-task">Bluff your friends with a fake definition. Spot the real one.</p>
-        <div className="tv-join-row">
-          <QrCode text={joinUrl} />
-          <div>
-            <p className="tv-task">Scan to join, or go to</p>
-            <p className="tv-url">{short}</p>
-            <p className="tv-task">and enter</p>
-            <p className="tv-code">{roomCode}</p>
-          </div>
-        </div>
+        <JoinPanel roomCode={roomCode} />
       </section>
       <section className="tv-setup">
         <h2>
@@ -265,55 +252,6 @@ function Lobby({ room, roomCode, notice, send, onStart, onLeave }: LobbyProps) {
   )
 }
 
-function Choice({
-  label,
-  options,
-  value,
-  onPick,
-}: {
-  label: string
-  options: readonly number[]
-  value: number
-  onPick: (value: number) => void
-}) {
-  return (
-    <div className="tv-choice">
-      <span>{label}</span>
-      {options.map((option) => (
-        <button
-          key={option}
-          className={option === value ? 'btn primary compact' : 'btn ghost compact'}
-          type="button"
-          aria-pressed={option === value}
-          onClick={() => onPick(option)}
-        >
-          {option}
-        </button>
-      ))}
-    </div>
-  )
-}
-
-function QrCode({ text }: { text: string }) {
-  const { path, size } = useMemo(() => {
-    const qr = qrcode(0, 'M')
-    qr.addData(text)
-    qr.make()
-    const count = qr.getModuleCount()
-    let d = ''
-    for (let y = 0; y < count; y += 1) {
-      for (let x = 0; x < count; x += 1) if (qr.isDark(y, x)) d += `M${x + 3} ${y + 3}h1v1h-1z`
-    }
-    return { path: d, size: count + 6 }
-  }, [text])
-  return (
-    <svg className="tv-qr" viewBox={`0 0 ${size} ${size}`} role="img" aria-label="QR code to join" shapeRendering="crispEdges">
-      <rect width={size} height={size} fill="#fff" />
-      <path d={path} fill="#1a1410" />
-    </svg>
-  )
-}
-
 function Status({ room, time, done }: { room: DictRoom; time: number; done: (id: string) => boolean }) {
   return (
     <ul className="tv-status">
@@ -325,10 +263,6 @@ function Status({ room, time, done }: { room: DictRoom; time: number; done: (id:
       ))}
     </ul>
   )
-}
-
-function Timer({ seconds }: { seconds: number }) {
-  return <p className={seconds <= 10 ? 'tv-timer urgent' : 'tv-timer'}>{seconds}</p>
 }
 
 function Scores({ room }: { room: DictRoom }) {
@@ -344,11 +278,6 @@ function Scores({ room }: { room: DictRoom }) {
       ))}
     </ol>
   )
-}
-
-function listNames(names: string[]) {
-  if (names.length <= 1) return names[0] ?? ''
-  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 }
 
 function wordSize(word: string) {

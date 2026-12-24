@@ -1,20 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
 import { DICT_GAME_TITLE, DICT_MAX_TEXT, DICT_MIN_PLAYERS, POINTS } from '../dict/protocol'
 import { leaderId, rankedPlayers, type DictRoom } from '../dict/roomLogic'
-import { revealProgress, secondsLeft, useStayAwake, useTick } from '../dict/hooks'
+import { revealProgress, secondsLeft } from '../dict/hooks'
+import { useStayAwake, useTick } from '../party/hooks'
 import { useDictRoom } from '../dict/useDictRoom'
 import { wordById, type DictWord } from '../dict/words'
 
 type PhoneProps = { roomCode: string; name: string; onLeave: () => void }
 
 export function DictPhoneScreen({ roomCode, name, onLeave }: PhoneProps) {
-  const { room, selfId, now, send, leave, fatal, notice } = useDictRoom({ roomCode, name, role: 'player' })
+  const { room, selfId, now, send, fatal, notice } = useDictRoom({ roomCode, name, role: 'player' })
   const time = useTick(now)
   useStayAwake()
 
   function quit() {
     if (room && room.phase !== 'lobby' && !window.confirm('Leave the game? You’ll lose your points.')) return
-    leave()
+    void send({ type: 'remove', playerId: selfId })
     onLeave()
   }
 

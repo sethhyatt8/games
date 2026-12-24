@@ -17,7 +17,7 @@ export type RoomSession = {
   roomCode: string
   name: string
   intent: 'create' | 'join'
-  gameId?: 'steven' | 'cue' | 'dictionary'
+  gameId?: 'steven' | 'cue' | 'dictionary' | 'smash'
 }
 
 function tabId() {

@@ -1,0 +1,34 @@
+.tv-setup.tight { gap: 1.8vh; }
+.tv-setup.tight .tv-choice { flex-wrap: wrap; }
+.tv-setup.tight .tv-choice .btn { font-size: 0.78em; }
+.tv-setup.tight .tv-choice span { flex: 1 0 6em; }
+.tv-players li span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.smash-play { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 4vh; }
+.smash-clues { display: flex; flex-direction: column; gap: 1.6vh; }
+.smash-clues p { font: 600 min(6.6vh, 4vw)/1.2 var(--display); color: var(--ink); }
+.smash-clues b { font: 600 min(6vh, 3.6vw)/1 var(--display); color: var(--ember); }
+.smash-reveal { display: flex; flex-direction: column; gap: 1.6vh; }
+.smash-reveal b, .smash-reveal h1 span { color: var(--ember); }
+.tv .smash-reveal h1 { font-size: min(9vh, 5vw); color: var(--ready); }
+.smash-results { flex: 1; list-style: none; margin: 0; padding: 0; display: grid; gap: 1.2vh 2vw; align-content: center; }
+.smash-results.two { grid-template-columns: 1fr 1fr; grid-auto-flow: column; grid-template-rows: repeat(4, auto); }
+.smash-results li { display: flex; align-items: center; gap: 0.8em; padding: 0.4em 0.9em; min-width: 0; background: var(--bg-raise); border-radius: 0.6em; color: var(--ink); }
+.smash-results li > div { flex: 1; min-width: 0; }
+.smash-results span, .smash-results small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.smash-results span { font-size: 1.3em; }
+.smash-results small { color: var(--muted); font-size: 0.95em; }
+.smash-results .full small { color: var(--ready); }
+.smash-results em { font-style: normal; color: var(--ready); white-space: nowrap; }
+.smash-results strong { font-size: 1.5em; min-width: 1.4em; text-align: right; }
+
+.smash-clue { color: var(--ink); font-size: 20px; line-height: 1.35; }
+.smash-clue b { color: var(--ember); }
+.smash-field { font-size: 17px; line-height: 1.35; }
+.smash-field input { font-size: 18px; letter-spacing: 0; }
+
+@media (max-width: 800px) {
+  .smash-results.two { grid-template-columns: 1fr; grid-auto-flow: row; grid-template-rows: none; }
+  .smash-clues p { font-size: 24px; }
+  .tv .smash-reveal h1 { font-size: 32px; }
+}
