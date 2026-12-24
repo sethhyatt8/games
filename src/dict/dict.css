@@ -1,0 +1,96 @@
+/* TV: sized to the screen, readable from the couch. */
+.tv {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3vh;
+  padding: 4vh 4vw;
+  overflow: auto;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: clamp(16px, 2.7vh, 44px);
+}
+.tv h1 { font-size: 9vh; overflow-wrap: anywhere; }
+.tv h2 { font-size: 3.4vh; margin: 0; }
+.tv .btn { font-size: 1em; padding: 0.7em 1.2em; }
+.tv .btn.compact { font-size: 0.85em; padding: 0.45em 0.9em; }
+.tv-center { align-items: center; justify-content: center; text-align: center; }
+.tv-top { display: flex; justify-content: space-between; color: var(--muted); }
+.tv-top strong { color: var(--ink); letter-spacing: 0.1em; }
+.tv-kicker { color: var(--ember); font-size: 1.3em; }
+.tv-task { color: var(--muted); font-size: 1.2em; }
+.tv-buttons { display: flex; flex-wrap: wrap; gap: 1em; }
+
+.tv-lobby { display: grid; grid-template-columns: 1.25fr 1fr; gap: 5vw; align-items: center; }
+.tv-join, .tv-setup { display: flex; flex-direction: column; gap: 3vh; min-width: 0; }
+.tv-join-row { display: flex; align-items: center; gap: 3vw; }
+.tv-qr { width: min(36vh, 24vw); flex-shrink: 0; border-radius: 1.5vh; }
+.tv-url { font-size: 1.25em; overflow-wrap: anywhere; }
+.tv-code { font: 600 11vh/1.1 var(--display); letter-spacing: 0.08em; color: var(--ember); }
+.tv-players { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 1.2vh; }
+.tv-players li { display: flex; justify-content: space-between; align-items: center; padding: 0.45em 0.8em; background: var(--bg-raise); border-radius: 0.6em; font-size: 1.15em; min-width: 0; }
+.tv-players .empty { grid-column: 1 / -1; color: var(--muted); }
+.tv-players button { border: 0; background: none; color: var(--muted); font-size: 1.1em; cursor: pointer; padding: 0 0.3em; }
+.tv-choice { display: flex; align-items: center; gap: 0.6em; }
+.tv-choice span { flex: 1; }
+
+.tv-word { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.5vh; text-align: center; }
+.tv-word h1 { overflow-wrap: normal; line-height: 1.1; }
+.tv-say { font-size: 1.6em; }
+.tv-say em, .tv-word-small em { color: var(--muted); font-weight: 400; }
+.tv-word-small em { font-size: 0.45em; letter-spacing: 0; }
+.tv h1.tv-word-small { font-size: 7.5vh; }
+.tv-bottom { display: flex; align-items: center; gap: 2vw; margin-top: auto; }
+.tv-status { flex: 1; list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.5em; }
+.tv-status li { padding: 0.35em 0.8em; border-radius: 0.6em; border: 1px solid var(--line); color: var(--muted); }
+.tv-status .done { background: var(--ember-dim); border-color: var(--ember); color: var(--ink); }
+.tv-status .away { opacity: 0.45; }
+.tv-timer { font: 600 9vh/1 var(--display); min-width: 2.2ch; text-align: right; font-variant-numeric: tabular-nums; }
+.tv-timer.urgent { color: var(--ember); }
+
+.tv-options { flex: 1; list-style: none; margin: 0; padding: 0; display: grid; gap: 1.6vh; align-content: center; }
+.tv-options.two { grid-template-columns: 1fr 1fr; column-gap: 2vw; }
+.tv-options li { display: flex; align-items: center; gap: 0.7em; padding: 0.5em 0.8em; background: var(--bg-raise); border-radius: 0.6em; font-size: 1.45em; line-height: 1.25; color: var(--ink); }
+.tv-options.two li { font-size: 1.12em; }
+.tv-options b { font: 600 1.3em/1 var(--display); color: var(--ember); min-width: 1.1em; }
+
+.tv-spot { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 3vh; animation: tv-in 0.45s ease-out; }
+.tv-spot-text { font: 600 7vh/1.15 var(--display); color: var(--ink); max-width: 24em; }
+.tv-spot.real .tv-spot-text { color: var(--ready); }
+.tv-spot.real .tv-kicker { color: var(--ready); }
+@keyframes tv-in { from { opacity: 0; transform: translateY(3vh); } }
+@media (prefers-reduced-motion: reduce) { .tv-spot { animation: none; } }
+
+.tv-recap { display: flex; flex-direction: column; gap: 1vh; }
+.tv-scores { flex: 1; list-style: none; margin: 0; padding: 0; display: grid; gap: 1.4vh 3vw; align-content: center; }
+.tv-scores.two { grid-template-columns: 1fr 1fr; grid-auto-flow: column; grid-template-rows: repeat(4, auto); }
+.tv-scores li { display: flex; align-items: baseline; gap: 0.7em; padding: 0.35em 0.8em; background: var(--bg-raise); border-radius: 0.6em; font-size: 1.6em; }
+.tv-scores span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv-scores em { color: var(--ready); font-style: normal; }
+.tv-scores .leader { color: var(--ready); }
+
+@media (max-width: 800px) {
+  .tv-lobby { grid-template-columns: 1fr; align-items: start; }
+  .tv-options.two, .tv-scores.two { grid-template-columns: 1fr; grid-auto-flow: row; grid-template-rows: none; }
+  .tv-bottom { flex-wrap: wrap; }
+}
+
+/* Phone */
+.dict-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--ink); min-height: 44px; }
+.dict-bar button { border: 0; background: none; color: var(--muted); padding: 10px 0 10px 16px; cursor: pointer; }
+.dict-bar .timer { font-size: 28px; font-variant-numeric: tabular-nums; }
+.dict-phone h1.dict-word { font-size: clamp(28px, 10vw, 44px); overflow-wrap: anywhere; }
+.dict-form { display: flex; flex-direction: column; gap: 14px; }
+.dict-form textarea { font: inherit; font-size: 18px; width: 100%; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-raise); color: var(--ink); resize: none; }
+.dict-form textarea:focus { outline: 2px solid var(--ember); outline-offset: 2px; }
+.dict-mine { padding: 16px; border-radius: 12px; background: var(--bg-raise); color: var(--ink); }
+.dict-options { display: flex; flex-direction: column; gap: 10px; }
+.dict-options button { display: flex; align-items: flex-start; gap: 12px; text-align: left; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-raise); color: var(--ink); cursor: pointer; line-height: 1.35; }
+.dict-options button.picked { border-color: var(--ember); background: var(--ember-dim); }
+.dict-options button:disabled:not(.picked) { opacity: 0.55; cursor: default; }
+.dict-options button:focus-visible { outline: 2px solid var(--ember); outline-offset: 2px; }
+.dict-options b { color: var(--ember); }
+.dict-options em { color: var(--muted); }
+.dict-lock { position: sticky; bottom: 12px; }
+.dict-lock:disabled { opacity: 1; background: var(--line); color: var(--muted); }

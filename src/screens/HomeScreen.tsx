@@ -7,6 +7,7 @@ import {
   normalizeRoomCode,
   sanitizeName,
 } from '../game/protocol'
+import { DICT_GAME_ID, DICT_MAX_PLAYERS } from '../dict/protocol'
 import { generateRoomCode } from '../game/roomCode'
 import type { RoomSession } from '../game/useGameRoom'
 
@@ -20,6 +21,8 @@ export function HomeScreen({ initialCode = '', onEnter }: HomeScreenProps) {
   const [code, setCode] = useState(initialCode)
   const [mode, setMode] = useState<'choose' | 'join'>(initialCode ? 'join' : 'choose')
   const [gameId, setGameId] = useState<GameKind>('steven')
+
+  const onTv = mode === 'choose' && gameId === DICT_GAME_ID
 
   const cleanedName = useMemo(() => sanitizeName(name), [name])
   const cleanedCode = useMemo(() => normalizeRoomCode(code), [code])
@@ -70,6 +73,9 @@ export function HomeScreen({ initialCode = '', onEnter }: HomeScreenProps) {
         </div>
       ) : null}
 
+      {onTv ? (
+        <p className="hint">Open this page on the TV or a laptop plugged into it. Players join on their phones.</p>
+      ) : (
       <label className="field">
         <span>Your name</span>
         <input
@@ -80,11 +86,12 @@ export function HomeScreen({ initialCode = '', onEnter }: HomeScreenProps) {
           onChange={(event) => setName(event.target.value)}
         />
       </label>
+      )}
 
       {mode === 'choose' ? (
         <div className="actions">
           <button className="btn primary" type="button" onClick={createRoom}>
-            Create room
+            {onTv ? 'Open the TV screen' : 'Create room'}
           </button>
           <button className="btn ghost" type="button" onClick={() => setMode('join')}>
             Join with a code
@@ -125,7 +132,7 @@ export function HomeScreen({ initialCode = '', onEnter }: HomeScreenProps) {
         </form>
       )}
 
-      <p className="hint">Up to {MAX_PLAYERS} players. No accounts needed.</p>
+      <p className="hint">Up to {onTv ? DICT_MAX_PLAYERS : MAX_PLAYERS} players. No accounts needed.</p>
     </main>
   )
 }

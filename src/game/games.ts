@@ -1,7 +1,8 @@
 import { GAME_ID, GAME_TITLE } from './protocol'
 import { CUE_GAME_ID, CUE_GAME_TITLE } from '../cue/protocol'
+import { DICT_GAME_ID, DICT_GAME_TITLE } from '../dict/protocol'
 
-export type GameKind = 'steven' | 'cue'
+export type GameKind = 'steven' | 'cue' | 'dictionary'
 
 export type GameInfo = {
   id: GameKind
@@ -10,6 +11,11 @@ export type GameInfo = {
 }
 
 export const GAMES: GameInfo[] = [
+  {
+    id: DICT_GAME_ID,
+    title: DICT_GAME_TITLE,
+    blurb: 'Bluff your friends with a fake definition for a strange word. Uses a TV plus everyone’s phones.',
+  },
   {
     id: GAME_ID,
     title: GAME_TITLE,
