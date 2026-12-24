@@ -9,7 +9,7 @@ export const VOTE_SECONDS = 45
 
 export const POINTS = { foundReal: 2, fooledOne: 1, wroteReal: 3 } as const
 
-/** Phones send whatever is typed when time runs out, so voting waits this long for it. */
+/** Phones send whatever is typed or picked when time runs out, so each phase waits this long. */
 export const GRACE_MS = 1800
 /** How long each answer stays in the spotlight during the reveal. */
 export const REVEAL_STEP_MS = 3600

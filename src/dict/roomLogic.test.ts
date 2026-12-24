@@ -68,6 +68,16 @@ room = say(room, 'tv', { type: 'next', round: 1, avoidIds: [] })
 const before = room.wordId
 room = say(room, 'tv', { type: 'newWord', round: 2, avoidIds: [] })
 check(room.round === 2 && room.wordId !== before, 'new word keeps the round')
+{
+  let late = say(room, 'a', { type: 'write', round: 2, text: 'A very late bus' })
+  now += 100_000
+  late = say(late, 'tv', { type: 'timesUp', round: 2, phase: 'writing' })
+  now += 46_000
+  check(say(late, 'tv', { type: 'timesUp', round: 2, phase: 'voting' }) === late, 'waits for last-second votes')
+  now += 1_000
+  check(say(late, 'tv', { type: 'timesUp', round: 2, phase: 'voting' }).phase === 'reveal', 'then moves on')
+  now -= 147_000
+}
 now += 30_000
 const back = ok(joinDictRoom(room, 'a2', 'Ann', now))
 check(back.players.a2?.score === 3 && !back.players.a, 'rejoining keeps the score')

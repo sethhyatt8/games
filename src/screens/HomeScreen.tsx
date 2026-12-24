@@ -32,7 +32,7 @@ export function HomeScreen({ initialCode = '', onEnter }: HomeScreenProps) {
   }
 
   function createRoom() {
-    persistName()
+    if (!onTv) persistName()
     onEnter({
       intent: 'create',
       name: cleanedName,
@@ -84,6 +84,9 @@ export function HomeScreen({ initialCode = '', onEnter }: HomeScreenProps) {
           value={name}
           placeholder="Player"
           onChange={(event) => setName(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && mode === 'join') joinRoom()
+          }}
         />
       </label>
       )}
@@ -132,7 +135,9 @@ export function HomeScreen({ initialCode = '', onEnter }: HomeScreenProps) {
         </form>
       )}
 
-      <p className="hint">Up to {onTv ? DICT_MAX_PLAYERS : MAX_PLAYERS} players. No accounts needed.</p>
+      <p className="hint">
+        {mode === 'choose' ? `Up to ${onTv ? DICT_MAX_PLAYERS : MAX_PLAYERS} players. ` : ''}No accounts needed.
+      </p>
     </main>
   )
 }

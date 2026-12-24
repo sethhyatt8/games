@@ -23,9 +23,8 @@ export function DictTvScreen({ roomCode, onLeave }: { roomCode: string; onLeave:
   const deadlineMs = room?.deadlineMs ?? null
   useEffect(() => {
     if (!deadlineMs || (phase !== 'writing' && phase !== 'voting')) return
-    const extra = phase === 'writing' ? GRACE_MS : 0
     const id = window.setInterval(() => {
-      if (now() >= deadlineMs + extra) void send({ type: 'timesUp', round, phase })
+      if (now() >= deadlineMs + GRACE_MS) void send({ type: 'timesUp', round, phase })
     }, 700)
     return () => window.clearInterval(id)
   }, [deadlineMs, now, phase, round, send])

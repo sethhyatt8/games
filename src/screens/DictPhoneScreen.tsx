@@ -136,6 +136,7 @@ export function DictPhoneScreen({ roomCode, name, onLeave }: PhoneProps) {
           room={room}
           selfId={selfId}
           word={word}
+          timeUp={room.deadlineMs !== null && time >= room.deadlineMs}
           onVote={(optionId) => send({ type: 'vote', round: room.round, optionId })}
         />
       )
@@ -264,17 +265,28 @@ function VoteForm({
   room,
   selfId,
   word,
+  timeUp,
   onVote,
 }: {
   room: DictRoom
   selfId: string
   word: DictWord
+  timeUp: boolean
   onVote: (optionId: string) => Promise<void>
 }) {
   const [choice, setChoice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const voted = room.votes[selfId]
   const picked = voted ?? choice
+  const sentLate = useRef(false)
+
+  // Time ran out before they locked it in: count the one they'd tapped.
+  useEffect(() => {
+    if (!timeUp || !choice || voted || sentLate.current) return
+    sentLate.current = true
+    void onVote(choice)
+  }, [choice, onVote, timeUp, voted])
+
   return (
     <>
       <WordHeading word={word} />

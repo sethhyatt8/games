@@ -229,7 +229,7 @@ export function applyDictMessage(
         return openVoting(room, now, random)
       }
       if (room.phase === 'voting') {
-        if (!room.deadlineMs || now < room.deadlineMs) return room
+        if (!room.deadlineMs || now < room.deadlineMs + GRACE_MS) return room
         return reveal(room, now)
       }
       return room

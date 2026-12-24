@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { REVEAL_STEP_MS } from './protocol'
+import { REVEAL_STEP_MS, VOTE_SECONDS } from './protocol'
 import { revealOrder, type DictRoom } from './roomLogic'
 
 export function useTick(now: () => number) {
@@ -12,7 +12,9 @@ export function useTick(now: () => number) {
 }
 
 export function secondsLeft(room: DictRoom, time: number) {
-  return room.deadlineMs ? Math.max(0, Math.ceil((room.deadlineMs - time) / 1000)) : 0
+  if (!room.deadlineMs) return 0
+  const most = room.phase === 'voting' ? VOTE_SECONDS : room.settings.writeSeconds
+  return Math.min(most, Math.max(0, Math.ceil((room.deadlineMs - time) / 1000)))
 }
 
 /** Which answer is in the spotlight. `done` means the scores can be shown. */
