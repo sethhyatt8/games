@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Echo Cave</title>
+<meta name="claude:search" content="A first-person cave exploration game for a VR headset or a laptop, set in total darkness. Pebbles, claps and struck crystals send out waves of sound that briefly draw the cave in glowing contour lines. The player wakes five singing stones to open the way out while a creature that hunts by sound listens. Also: echolocation game, horror, stealth, WebXR.">
+<meta name="description" content="A VR cave in total darkness. You only see what sound touches, and something else is listening.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Megrim&family=Albert+Sans:wght@400;600&display=swap">
+<style>
+:root{color-scheme:dark;--ink:#ffdfae;--soft:#a89a83;--red:#ff4a2e}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:#000;overflow:hidden}
+body{color:var(--ink);font:400 17px/1.5 "Albert Sans",system-ui,sans-serif}
+canvas{position:fixed;inset:0;width:100%!important;height:100%!important;touch-action:none;display:block}
+#menu{position:fixed;z-index:9;inset:0;overflow:auto;display:flex;flex-direction:column;justify-content:flex-end;gap:22px;padding:clamp(20px,5vw,64px);background:linear-gradient(90deg,#000c,#0006 46%,#0000 75%)}
+h1{font:400 clamp(58px,11vw,150px)/.86 Megrim,"Albert Sans",sans-serif;letter-spacing:-.02em;margin-bottom:auto}
+#menu p{max-width:44ch}
+.go{display:flex;flex-wrap:wrap;gap:12px}
+button{font:600 18px/1.2 inherit;font-family:inherit;color:var(--ink);background:#0009;border:1px solid var(--ink);border-radius:3px;min-height:52px;padding:12px 24px;cursor:pointer}
+button:hover{background:#ffdfae26}
+button.main{background:var(--ink);color:#140d04}
+button.main:hover{background:#fff}
+button:disabled{color:var(--soft);background:#0009;border-color:#6d6455;cursor:default}
+:focus-visible{outline:3px solid #7fd6ff;outline-offset:3px}
+fieldset{border:0;padding:0;display:flex;flex-wrap:wrap;gap:8px 28px}
+label{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}
+input{width:20px;height:20px;accent-color:var(--ink)}
+small{color:var(--soft);font-size:15px;max-width:62ch}
+[hidden]{display:none!important}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.min.js"}}</script>
+</head>
+<body>
+<main id="menu">
+  <h1>Echo<br>Cave</h1>
+  <p>Your lamp is dead. You can see only what sound touches: a thrown pebble, a clap, a struck stone. Wake five singing stones to open the way out. Something down here is listening too.</p>
+  <div class="go"><button class="main" id="vr" disabled>Looking for a headset</button><button id="flat">Play on this computer</button></div>
+  <fieldset>
+    <label><input type="checkbox" id="steps"> Move in short steps, for comfort</label>
+    <label><input type="checkbox" id="calm"> Leave me alone in the cave</label>
+  </fieldset>
+  <small id="how">Best with controllers and headphones. On a computer: WASD to walk, Shift to creep, drag to look, click to throw, Space to clap, E to touch.</small>
+</main>
+<script type="module" src="game.js"></script>
+</body>
+</html>

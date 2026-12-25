@@ -15,6 +15,10 @@ const HEADSET_GAMES = [
   { href: './custard/', title: 'Custard Countdown', blurb: 'One player in a Quest 3, one with the manual on a phone. Talk fast.' },
   { href: './no-touch/', title: 'No Touch', blurb: 'Steer the ball by moving walls. Never touch it. Quest 3 or a mouse.' },
   { href: './your-room-locked/', title: 'Your Room, Locked', blurb: 'An escape room on your own walls. Hands only. Quest 3 or a mouse.' },
+  { href: './dollhouse-escape/', title: 'Dollhouse Escape', blurb: 'A dollhouse on your table. Move its rooms around to get tiny Pip out. Quest 3 or a mouse.' },
+  { href: './shadow-lantern/', title: 'Shadow Lantern', blurb: 'Hold things in the light so their shadows make a road on your wall. Quest 3 or a mouse.' },
+  { href: './echo-cave/', title: 'Echo Cave', blurb: 'A pitch-dark cave. You only see what sound touches, and something is listening. Quest 3 or a computer.' },
+  { href: './keepers-tide/', title: 'The Keeper’s Tide', blurb: 'Escape a flooding sea cave under a lighthouse in about 20 minutes. Quest 3 or a computer.' },
 ]
 
 type HomeScreenProps = {

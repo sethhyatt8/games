@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shadow Lantern</title>
+<meta name="claude:search" content="Shadow Lantern is a mixed reality shadow puzzle game for the Quest 3 browser, with a mouse and touch version. A lantern lights the wall and the player holds, turns and slides wooden things so that their shadows become bridges, stairs and lifts for a tiny hooded traveller. Eleven levels, storybook shadow theatre look, WebXR.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@500;700&family=Gloock&display=swap">
+<style>
+:root{color-scheme:dark;--night:#120e1f;--flame:#ffb765;--paper:#f6e7cf;--coral:#ff6f52}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--night);color:var(--paper);font:500 17px/1.45 Figtree,system-ui,sans-serif;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:flex-end;padding:clamp(18px,4vw,48px);background:linear-gradient(0deg,#120e1ff5 0,#120e1fcc 34%,#120e1f00 70%);overflow:auto;pointer-events:none}
+#start>div{max-width:660px;pointer-events:auto}
+h1{font:400 clamp(44px,8vw,88px)/1 Gloock,Georgia,serif;margin:0 0 12px;color:var(--flame);text-wrap:balance}
+p{margin:0 0 16px;max-width:58ch}
+.row{display:flex;flex-wrap:wrap;gap:12px}
+button{font:700 17px/1.2 Figtree,system-ui,sans-serif;min-height:50px;padding:12px 20px;border:2px solid var(--paper);border-radius:999px;background:#120e1fcc;color:var(--paper);cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+button.main{background:var(--flame);border-color:var(--flame);color:#241405}
+button:disabled{opacity:.5;cursor:default}button:focus-visible{outline:3px solid #fff;outline-offset:3px}
+#status{margin:12px 0 0;min-height:1.5em;font-size:15px;color:#d9c9b4}
+#hud{position:fixed;inset:auto 0 0 0;padding:10px 12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:center;font-size:15px}
+#hud button{min-height:44px;padding:8px 15px;font-size:15px}
+#keys{background:#120e1fb0;border-radius:999px;padding:8px 16px}
+@media(pointer:coarse){#keys{display:none}}
+[hidden]{display:none!important}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.min.js"}}</script>
+</head>
+<body>
+<canvas id="c" tabindex="0" aria-label="Shadow Lantern game"></canvas>
+<main id="start"><div>
+  <h1>Shadow Lantern</h1>
+  <p>A lantern lights your real wall. Wick, a traveller as tall as your hand, can only walk on shadows. Hold things in the light and make her a road.</p>
+  <div class="row">
+    <button id="goXR" class="main" disabled>Play on my wall</button>
+    <button id="goPreview" disabled>Try it on this screen</button>
+  </div>
+  <p id="status" role="status">Loading…</p>
+</div></main>
+<div id="hud" hidden>
+  <span id="keys">Drag to move, scroll for nearer or farther, right-drag to turn</span>
+  <button data-hold="near">To the lamp</button><button data-hold="far">To the wall</button>
+  <button data-hold="turn">Turn</button><button data-hold="tilt">Tilt</button>
+  <button id="again">Restart</button><button id="quit">Leave</button>
+</div>
+<script>addEventListener('error',e=>{const s=document.getElementById('status');if(s&&!window.sl)s.textContent='The game could not load ('+(e.message||'a file was blocked')+'). Check the connection and reload.'},true)</script>
+<script type="module" src="game.js"></script>
+</body>
+</html>

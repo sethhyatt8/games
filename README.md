@@ -10,6 +10,8 @@ A place is named. Everyone drops a pin. When time is up, the map shows every gue
 
 **No Touch**, **Custard Countdown** and **Your Room, Locked** are single-file Quest 3 games in `public/no-touch/`, `public/custard/` and `public/your-room-locked/`, with a mouse preview. Their source and tests are in the private `ops-inbox` repo.
 
+**Dollhouse Escape**, **Shadow Lantern**, **Echo Cave** and **The Keeper’s Tide** are more Quest 3 games, in `public/dollhouse-escape/`, `public/shadow-lantern/`, `public/echo-cave/` and `public/keepers-tide/`, copied from the same `ops-inbox` repo.
+
 `src/party/` holds the parts both TV games share.
 
 The room layer (create a code, join on your own phone, host starts) is copied from [Artists](https://github.com/sethhyatt8/artists). Keep working on collage in that repo. This one is the games hub.
