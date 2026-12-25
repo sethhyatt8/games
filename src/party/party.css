@@ -1,0 +1,26 @@
+.plus-minus { display: inline-flex; align-items: center; gap: 0.35em; }
+.plus-minus strong { min-width: 1.6em; text-align: center; font-variant-numeric: tabular-nums; }
+.plus-minus button { width: 1.7em; height: 1.7em; border: 1px solid var(--line); border-radius: 0.45em; background: none; color: var(--ink); font: inherit; line-height: 1; cursor: pointer; }
+.plus-minus button:hover { background: var(--ember-dim); }
+.tv button:focus-visible { outline: 0.14em solid var(--ember); outline-offset: 0.12em; }
+.tv .plus-minus { font-size: 1.15em; }
+.tv-scores .plus-minus, .smash-results .plus-minus { flex: none; display: inline-flex; overflow: visible; }
+.tv-scores .plus-minus { font-size: 0.9em; }
+.smash-results .plus-minus strong { font-size: 1.3em; min-width: 1.9em; text-align: center; }
+.tv .plus-minus button { border-color: var(--muted); }
+.tv-setup .tv-small { margin-top: -0.6vh; }
+.tv-closing { font: 600 min(4.4vh, 2.6vw)/1.1 var(--display); color: var(--ready); white-space: nowrap; }
+.tv-next { font-size: 1.15em; color: var(--ink); }
+.tv-next strong { color: var(--ember); }
+.tv-small { color: var(--muted); font-size: 0.9em; }
+
+.phone-scores { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.phone-scores header { display: flex; justify-content: space-between; align-items: center; }
+.phone-scores h2 { font-size: 20px; margin: 0; }
+.phone-scores header button { min-height: 44px; padding: 0 16px; border: 1px solid var(--line); border-radius: 10px; background: none; color: var(--ink); font: inherit; cursor: pointer; }
+.phone-scores header button:disabled { opacity: 0.45; }
+.phone-scores > div { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 10px 8px 14px; background: var(--bg-raise); border-radius: 12px; }
+.phone-scores p { min-width: 0; color: var(--ink); overflow-wrap: anywhere; line-height: 1.3; }
+.phone-scores small { display: block; color: var(--muted); }
+.phone-scores .plus-minus { flex: none; font-size: 18px; }
+.phone-scores .plus-minus button { width: 44px; height: 44px; font-size: 22px; }

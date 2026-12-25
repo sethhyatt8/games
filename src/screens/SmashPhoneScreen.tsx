@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
+import { GameButton, PhoneScores } from '../party/Controls'
 import { useStayAwake, useTick } from '../party/hooks'
 import { SMASH_GAME_TITLE, SMASH_MAX_TEXT, SMASH_POINTS, type SmashCard } from '../smash/protocol'
-import { cardById, gameLength, smashLeaderId, smashRanked } from '../smash/roomLogic'
+import { cardById, freshCards, roundName, smashLeaderId, smashPlayers, smashRanked } from '../smash/roomLogic'
 import { useSmashRoom } from '../smash/useSmashRoom'
 
 type PhoneProps = { roomCode: string; name: string; onLeave: () => void }
@@ -9,6 +10,7 @@ type PhoneProps = { roomCode: string; name: string; onLeave: () => void }
 export function SmashPhoneScreen({ roomCode, name, onLeave }: PhoneProps) {
   const { room, selfId, now, send, fatal, notice } = useSmashRoom({ roomCode, name, role: 'player' })
   const time = useTick(now)
+  const [draft, setDraft] = useState({ cardId: '', texts: ['', ''] })
   useStayAwake()
 
   if (fatal) {
@@ -46,6 +48,22 @@ export function SmashPhoneScreen({ roomCode, name, onLeave }: PhoneProps) {
     onLeave()
   }
 
+  const scores = (
+    <PhoneScores
+      players={smashPlayers(room)}
+      notes={
+        phase === 'reveal'
+          ? Object.fromEntries(
+              smashPlayers(room).map((p) => [p.id, room.entries[p.id]?.texts.filter(Boolean).join(' / ') || 'No answer']),
+            )
+          : {}
+      }
+      canUndo={room.fixes.length > 0}
+      onFix={(playerId, delta) => void send({ type: 'fix', playerId, delta })}
+      onUndo={() => void send({ type: 'undo' })}
+    />
+  )
+
   let body = null
   if (phase === 'lobby') {
     const count = Object.keys(room.players).length
@@ -57,9 +75,17 @@ export function SmashPhoneScreen({ roomCode, name, onLeave }: PhoneProps) {
           {SMASH_POINTS.first} extra if you’re first. Spelling doesn’t have to be perfect.
         </p>
         {leads ? (
-          <button className="btn primary" type="button" onClick={() => void send({ type: 'start', avoidIds: [] })}>
-            {count === 1 ? 'Start on my own' : `Start with ${count} players`}
-          </button>
+          <>
+            <GameButton
+              key={count}
+              confirm={`Tap again to start for ${count === 1 ? 'yourself' : `all ${count}`}`}
+              disabled={freshCards(room).length === 0}
+              onPress={() => void send({ type: 'start' })}
+            >
+              {count === 1 ? `Start ${roundName(room)}` : `Start ${roundName(room)} with ${count} players`}
+            </GameButton>
+            <p className="hint">You joined first, so your phone can start the game. So can the TV.</p>
+          </>
         ) : (
           <p className="hint">Watch the TV. The game starts soon.</p>
         )}
@@ -75,12 +101,23 @@ export function SmashPhoneScreen({ roomCode, name, onLeave }: PhoneProps) {
             {text}
           </p>
         ))}
-        <p className="hint">Waiting for everyone else.</p>
+        <p className="hint">{room.closing ? 'That’s everyone. Showing the answer…' : 'Waiting for everyone else.'}</p>
+        <button
+          className="btn ghost"
+          type="button"
+          onClick={() => {
+            setDraft({ cardId: card.id, texts: [entry.texts[0] ?? '', entry.texts[1] ?? ''] })
+            void send({ type: 'change', round })
+          }}
+        >
+          Change it
+        </button>
       </>
     ) : (
       <AnswerForm
         key={`${round}-${card.id}`}
         card={card}
+        initial={draft.cardId === card.id ? draft.texts : ['', '']}
         timeUp={deadlineMs !== null && time >= deadlineMs}
         onSend={(texts) => send({ type: 'answer', round, texts })}
       />
@@ -93,14 +130,17 @@ export function SmashPhoneScreen({ roomCode, name, onLeave }: PhoneProps) {
         <h1>{result === 'full' ? 'Got it!' : result === 'half' ? 'Half right' : room.entries[selfId] ? 'Not this time' : 'No answer'}</h1>
         <p className="lede">{card.kind === 'swap' ? card.parts.join(' ⇄ ') : card.answer}</p>
         <p className="hint">
-          {gained > 0 ? `+${gained}${room.firstId === selfId ? ' (you were first)' : ''}. ` : ''}
+          {gained !== 0 ? `${gained > 0 ? '+' : ''}${gained}${room.firstId === selfId ? ' (you were first)' : ''}. ` : ''}
           You have {me.score} {me.score === 1 ? 'point' : 'points'}.
-          {room.entries[selfId] && result !== 'full' ? ' Think yours should count? The TV has a “Count it” button.' : ''}
+          {room.entries[selfId] && result !== 'full' && !leads ? ' Should yours have counted? Ask for a plus on the TV.' : ''}
         </p>
         {leads ? (
-          <button className="btn primary" type="button" onClick={() => void send({ type: 'next', round, avoidIds: [] })}>
-            {round >= gameLength(room.settings) ? 'See who won' : 'Next one'}
-          </button>
+          <>
+            <GameButton key={round} onPress={() => void send({ type: 'next', round })}>
+              {round >= room.total ? 'See who won' : 'Next one'}
+            </GameButton>
+            {scores}
+          </>
         ) : null}
       </>
     )
@@ -113,9 +153,10 @@ export function SmashPhoneScreen({ roomCode, name, onLeave }: PhoneProps) {
           {me.score} {me.score === 1 ? 'point' : 'points'}
         </p>
         {leads ? (
-          <button className="btn primary" type="button" onClick={() => void send({ type: 'start', avoidIds: room.usedCardIds })}>
-            Play again
-          </button>
+          <>
+            <GameButton onPress={() => void send({ type: 'backToLobby' })}>Pick the next round</GameButton>
+            {scores}
+          </>
         ) : null}
       </>
     )
@@ -142,15 +183,17 @@ export function SmashPhoneScreen({ roomCode, name, onLeave }: PhoneProps) {
 
 function AnswerForm({
   card,
+  initial,
   timeUp,
   onSend,
 }: {
   card: SmashCard
+  initial: string[]
   timeUp: boolean
   onSend: (texts: string[]) => Promise<void>
 }) {
   const swap = card.kind === 'swap'
-  const [texts, setTexts] = useState(['', ''])
+  const [texts, setTexts] = useState(initial)
   const [busy, setBusy] = useState(false)
   const sentLate = useRef(false)
   const second = useRef<HTMLInputElement>(null)

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { DICT_GAME_TITLE, DICT_MAX_TEXT, DICT_MIN_PLAYERS, POINTS } from '../dict/protocol'
-import { leaderId, rankedPlayers, type DictRoom } from '../dict/roomLogic'
+import { freshWords, leaderId, rankedPlayers, sortedPlayers, type DictRoom } from '../dict/roomLogic'
 import { revealProgress, secondsLeft } from '../dict/hooks'
+import { GameButton, PhoneScores } from '../party/Controls'
 import { useStayAwake, useTick } from '../party/hooks'
 import { useDictRoom } from '../dict/useDictRoom'
 import { wordById, type DictWord } from '../dict/words'
@@ -11,6 +12,7 @@ type PhoneProps = { roomCode: string; name: string; onLeave: () => void }
 export function DictPhoneScreen({ roomCode, name, onLeave }: PhoneProps) {
   const { room, selfId, now, send, fatal, notice } = useDictRoom({ roomCode, name, role: 'player' })
   const time = useTick(now)
+  const [draft, setDraft] = useState({ wordId: '', text: '' })
   useStayAwake()
 
   function quit() {
@@ -42,6 +44,14 @@ export function DictPhoneScreen({ roomCode, name, onLeave }: PhoneProps) {
 
   const word = room.wordId ? wordById(room.wordId) : undefined
   const leads = leaderId(room) === selfId
+  const scores = (
+    <PhoneScores
+      players={sortedPlayers(room)}
+      canUndo={room.fixes.length > 0}
+      onFix={(playerId, delta) => void send({ type: 'fix', playerId, delta })}
+      onUndo={() => void send({ type: 'undo' })}
+    />
+  )
 
   return (
     <main className="screen room dict-phone">
@@ -77,14 +87,17 @@ export function DictPhoneScreen({ roomCode, name, onLeave }: PhoneProps) {
             for finding it and {POINTS.fooledOne} for each player you fool.
           </p>
           {leads ? (
-            <button
-              className="btn primary"
-              type="button"
-              disabled={count < DICT_MIN_PLAYERS}
-              onClick={() => void send({ type: 'start', avoidIds: [] })}
-            >
-              {count < DICT_MIN_PLAYERS ? 'Waiting for more players' : `Start with ${count} players`}
-            </button>
+            <>
+              <GameButton
+                key={count}
+                confirm={`Tap again to start for all ${count}`}
+                disabled={count < DICT_MIN_PLAYERS || freshWords(room).length === 0}
+                onPress={() => void send({ type: 'start' })}
+              >
+                {count < DICT_MIN_PLAYERS ? 'Waiting for more players' : `Start with ${count} players`}
+              </GameButton>
+              <p className="hint">You joined first, so your phone can start the game. So can the TV.</p>
+            </>
           ) : (
             <p className="hint">Watch the TV. The game starts soon.</p>
           )}
@@ -109,7 +122,19 @@ export function DictPhoneScreen({ roomCode, name, onLeave }: PhoneProps) {
           <>
             <h1>It’s in</h1>
             <p className="dict-mine">{entry.text}</p>
-            <p className="hint">Keep a straight face. Voting starts when everyone’s done.</p>
+            <p className="hint">
+              {room.closing ? 'That’s everyone. Voting is about to start…' : 'Keep a straight face. Voting starts when everyone’s done.'}
+            </p>
+            <button
+              className="btn ghost"
+              type="button"
+              onClick={() => {
+                setDraft({ wordId: word.id, text: entry.text })
+                void send({ type: 'change', round: room.round })
+              }}
+            >
+              Change it
+            </button>
           </>
         )
       }
@@ -117,6 +142,7 @@ export function DictPhoneScreen({ roomCode, name, onLeave }: PhoneProps) {
         <WriteForm
           key={room.wordId}
           word={word}
+          initial={draft.wordId === word.id ? draft.text : ''}
           timeUp={room.deadlineMs !== null && time >= room.deadlineMs}
           onSend={(text) => send({ type: 'write', round: room.round, text })}
         />
@@ -139,6 +165,7 @@ export function DictPhoneScreen({ roomCode, name, onLeave }: PhoneProps) {
           word={word}
           timeUp={room.deadlineMs !== null && time >= room.deadlineMs}
           onVote={(optionId) => send({ type: 'vote', round: room.round, optionId })}
+          onChange={() => void send({ type: 'change', round: room.round })}
         />
       )
     }
@@ -154,7 +181,7 @@ export function DictPhoneScreen({ roomCode, name, onLeave }: PhoneProps) {
       const gained = room.gains[selfId] ?? 0
       return (
         <>
-          <h1>{gained > 0 ? `+${gained}` : 'No points'}</h1>
+          <h1>{gained === 0 ? 'No points' : `${gained > 0 ? '+' : ''}${gained}`}</h1>
           <p className="lede">
             {word.word}: {word.definition}
           </p>
@@ -162,13 +189,12 @@ export function DictPhoneScreen({ roomCode, name, onLeave }: PhoneProps) {
             You have {me?.score} {me?.score === 1 ? 'point' : 'points'}.
           </p>
           {leads ? (
-            <button
-              className="btn primary"
-              type="button"
-              onClick={() => void send({ type: 'next', round: room.round, avoidIds: [] })}
-            >
-              {room.round >= room.settings.rounds ? 'See who won' : 'Next word'}
-            </button>
+            <>
+              <GameButton key={room.round} onPress={() => void send({ type: 'next', round: room.round })}>
+                {room.round >= room.total ? 'See who won' : 'Next word'}
+              </GameButton>
+              {scores}
+            </>
           ) : null}
         </>
       )
@@ -182,9 +208,10 @@ export function DictPhoneScreen({ roomCode, name, onLeave }: PhoneProps) {
           {me?.score} {me?.score === 1 ? 'point' : 'points'}
         </p>
         {leads ? (
-          <button className="btn primary" type="button" onClick={() => void send({ type: 'start', avoidIds: room.usedWordIds })}>
-            Play again
-          </button>
+          <>
+            <GameButton onPress={() => void send({ type: 'backToLobby' })}>Play more words</GameButton>
+            {scores}
+          </>
         ) : null}
       </>
     )
@@ -204,14 +231,16 @@ function WordHeading({ word }: { word: DictWord }) {
 
 function WriteForm({
   word,
+  initial,
   timeUp,
   onSend,
 }: {
   word: DictWord
+  initial: string
   timeUp: boolean
   onSend: (text: string) => Promise<void>
 }) {
-  const [text, setText] = useState('')
+  const [text, setText] = useState(initial)
   const [busy, setBusy] = useState(false)
   const sentLate = useRef(false)
 
@@ -268,12 +297,14 @@ function VoteForm({
   word,
   timeUp,
   onVote,
+  onChange,
 }: {
   room: DictRoom
   selfId: string
   word: DictWord
   timeUp: boolean
   onVote: (optionId: string) => Promise<void>
+  onChange: () => void
 }) {
   const [choice, setChoice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -313,7 +344,18 @@ function VoteForm({
           )
         })}
       </div>
-      {voted ? null : (
+      {voted ? (
+        <button
+          className="btn ghost"
+          type="button"
+          onClick={() => {
+            sentLate.current = false
+            onChange()
+          }}
+        >
+          Change my vote
+        </button>
+      ) : (
         <button
           className="btn primary dict-lock"
           type="button"

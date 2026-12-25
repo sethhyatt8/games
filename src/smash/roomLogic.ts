@@ -1,8 +1,11 @@
 import { sanitizeName } from '../game/protocol'
 import { SMASH_CARDS } from './cards'
 import { judge, squash } from './judge'
+import { EMPTY_LIBRARY, normalizeLibrary, type Library } from '../party/played'
+import { fixScore, normalizeFixes, undoFix, type ScoreFix } from '../party/scores'
 import {
   DEFAULT_SMASH_SETTINGS,
+  PACK_NAMES,
   SMASH_GAME_ID,
   SMASH_MAX_PLAYERS,
   SMASH_MAX_TEXT,
@@ -17,7 +20,10 @@ import {
   type SmashSettings,
 } from './protocol'
 
-const AWAY_MS = 45_000
+/** A phone this quiet has left, or is asleep in a pocket. Shorter gaps are just people thinking. */
+const AWAY_MS = 120_000
+/** Once everyone has answered, there's this long to hit "Change it". */
+const CLOSE_MS = 2500
 /** Phones send whatever is typed when time runs out, so the reveal waits this long for it. */
 export const SMASH_GRACE_MS = 1800
 
@@ -31,10 +37,21 @@ export type SmashRoom = {
   round: number
   cardId: string | null
   usedCardIds: string[]
+  /** Clues in this round. */
+  total: number
+  setNumber: number
+  library: Library
+  /** Whose phone started the game, or null for the TV. */
+  startedBy: string | null
   deadlineMs: number | null
+  /** The deadline before everyone finished early. */
+  fullDeadlineMs: number | null
+  /** Everyone has answered and the clue is about to close. */
+  closing: boolean
   entries: Record<string, SmashEntry>
   results: Record<string, SmashResult>
   gains: Record<string, number>
+  fixes: ScoreFix[]
   /** First player with the whole answer this round. */
   firstId: string | null
 }
@@ -50,10 +67,17 @@ export function emptySmashRoom(hostId: string, now: number): SmashRoom {
     round: 0,
     cardId: null,
     usedCardIds: [],
+    total: 0,
+    setNumber: 1,
+    library: EMPTY_LIBRARY,
+    startedBy: null,
     deadlineMs: null,
+    fullDeadlineMs: null,
+    closing: false,
     entries: {},
     results: {},
     gains: {},
+    fixes: [],
     firstId: null,
   }
 }
@@ -69,16 +93,22 @@ export function cardsFor(settings: SmashSettings) {
   )
 }
 
-/** Small packs can run out before the chosen length. */
-export function gameLength(settings: SmashSettings) {
-  return Math.min(settings.count, cardsFor(settings).length)
+/** Clues in the chosen set that nobody has seen yet. */
+export function freshCards(room: Pick<SmashRoom, 'settings' | 'library' | 'usedCardIds'>) {
+  const gone = new Set([...room.library.played, ...room.usedCardIds])
+  return cardsFor(room.settings).filter((card) => !gone.has(card.id))
 }
 
-function pickCard(room: SmashRoom, avoidIds: string[], random: () => number): SmashCard | undefined {
-  const all = cardsFor(room.settings)
-  const unused = all.filter((card) => !room.usedCardIds.includes(card.id))
-  const fresh = unused.filter((card) => !avoidIds.includes(card.id))
-  let pool = fresh.length > 0 ? fresh : unused.length > 0 ? unused : all
+/** "Seinfeld 2": this round while playing, or the next one in the lobby. */
+export function roundName(room: SmashRoom) {
+  const { pack } = room.settings
+  return `${PACK_NAMES[pack]} ${room.phase === 'lobby' ? nextNumber(room) : room.setNumber}`
+}
+
+const nextNumber = (room: SmashRoom) => (room.library.numbers[room.settings.pack] ?? 0) + 1
+
+function pickCard(room: SmashRoom, random: () => number): SmashCard | undefined {
+  let pool = freshCards(room)
   if (room.settings.style === 'both') {
     // Alternate, so a mixed game doesn't clump.
     const last = cardById(room.usedCardIds.at(-1) ?? null)?.kind
@@ -86,6 +116,18 @@ function pickCard(room: SmashRoom, avoidIds: string[], random: () => number): Sm
     if (last && other.length > 0) pool = other
   }
   return pool[Math.floor(random() * pool.length)]
+}
+
+/** A clue leaves the pool for good once its answer is shown or it's skipped. */
+function retire(room: SmashRoom): SmashRoom {
+  if (!room.cardId || room.library.played.includes(room.cardId)) return room
+  return {
+    ...room,
+    library: {
+      played: [...room.library.played, room.cardId],
+      numbers: { ...room.library.numbers, [room.settings.pack]: room.setNumber },
+    },
+  }
 }
 
 export function normalizeSmashRoom(raw: unknown): SmashRoom | null {
@@ -120,10 +162,17 @@ export function normalizeSmashRoom(raw: unknown): SmashRoom | null {
     round: asNumber(raw.round) ?? 0,
     cardId: typeof raw.cardId === 'string' ? raw.cardId : null,
     usedCardIds: asList(raw.usedCardIds).filter((id): id is string => typeof id === 'string'),
+    total: asNumber(raw.total) ?? 0,
+    setNumber: asNumber(raw.setNumber) ?? 1,
+    library: normalizeLibrary(raw.library),
+    startedBy: typeof raw.startedBy === 'string' ? raw.startedBy : null,
     deadlineMs: asNumber(raw.deadlineMs),
+    fullDeadlineMs: asNumber(raw.fullDeadlineMs),
+    closing: raw.closing === true,
     entries,
     results: only(raw.results, (v): v is SmashResult => v === 'full' || v === 'half' || v === 'miss'),
     gains: only(raw.gains, (v): v is number => typeof v === 'number'),
+    fixes: normalizeFixes(raw.fixes),
     firstId: typeof raw.firstId === 'string' ? raw.firstId : null,
   }
 }
@@ -161,6 +210,7 @@ export function joinSmashRoom(
       results: move(room.results),
       gains: move(room.gains),
       firstId: room.firstId === same.id ? id : room.firstId,
+      fixes: room.fixes.map((fix) => (fix.playerId === same.id ? { ...fix, playerId: id } : fix)),
     }
   }
   if (Object.keys(room.players).length >= SMASH_MAX_PLAYERS) {
@@ -189,10 +239,25 @@ export function applySmashMessage(
       if (!canRun || room.phase !== 'lobby') return room
       return { ...room, settings: sanitizeSmashSettings(message.settings) }
 
-    case 'start':
+    case 'library':
+      if (!isTv || (room.phase !== 'lobby' && room.phase !== 'finale')) return room
+      return { ...room, library: normalizeLibrary(message.library) }
+
+    case 'start': {
       if (!canRun || (room.phase !== 'lobby' && room.phase !== 'finale')) return room
       if (Object.keys(room.players).length === 0) return { error: 'You need at least one player.' }
-      return deal({ ...resetScores(room), round: 0, usedCardIds: [] }, message.avoidIds, now, random)
+      const ready: SmashRoom = {
+        ...resetScores(room),
+        round: 0,
+        usedCardIds: [],
+        fixes: [],
+        setNumber: nextNumber(room),
+        startedBy: isTv ? null : (room.players[senderId]?.name ?? null),
+      }
+      const left = freshCards(ready).length
+      if (left === 0) return { error: `You’ve played every ${PACK_NAMES[room.settings.pack]} clue. Pick another set.` }
+      return deal({ ...ready, total: Math.min(room.settings.count, left) }, now, random)
+    }
 
     case 'answer': {
       if (isTv || room.phase !== 'answering' || room.entries[senderId]) return room
@@ -200,35 +265,48 @@ export function applySmashMessage(
         .slice(0, 2)
         .map((text) => text.slice(0, SMASH_MAX_TEXT).replace(/\s+/g, ' ').trim())
       if (!texts.some((text) => squash(text))) return { error: 'Type an answer first.' }
-      const next = { ...room, entries: { ...room.entries, [senderId]: { texts, at: now } } }
-      return allIn(next, now) ? reveal(next) : next
+      return settle({ ...room, entries: { ...room.entries, [senderId]: { texts, at: now } } }, now)
+    }
+
+    case 'change': {
+      if (room.phase !== 'answering' || !room.entries[senderId]) return room
+      const entries = { ...room.entries }
+      delete entries[senderId]
+      return { ...room, entries, closing: false, deadlineMs: room.fullDeadlineMs }
     }
 
     case 'timesUp':
       if (room.phase !== 'answering' || !room.deadlineMs) return room
       return now < room.deadlineMs + SMASH_GRACE_MS ? room : reveal(room)
 
-    case 'skip':
+    case 'skip': {
       if (!canRun || room.phase !== 'answering') return room
-      return deal({ ...room, round: room.round - 1 }, message.avoidIds, now, random)
-
-    case 'accept': {
-      // The room decides an answer was right after all.
-      if (!canRun || room.phase !== 'reveal' || !room.entries[message.playerId]) return room
-      if (!room.players[message.playerId] || room.results[message.playerId] === 'full') return room
-      return score(room, { ...room.results, [message.playerId]: 'full' })
+      const next = retire(room)
+      const left = freshCards(next).length
+      if (left === 0) return { ...next, phase: 'finale', deadlineMs: null, closing: false }
+      const round = room.round - 1
+      return deal({ ...next, round, total: Math.min(room.total, round + left) }, now, random)
     }
+
+    case 'fix':
+      if (!canRun || (room.phase !== 'reveal' && room.phase !== 'finale')) return room
+      return fixScore(room, message.playerId, message.delta)
+
+    case 'undo':
+      if (!canRun || (room.phase !== 'reveal' && room.phase !== 'finale')) return room
+      return undoFix(room)
 
     case 'next':
       if (!canRun || room.phase !== 'reveal') return room
-      if (room.round >= gameLength(room.settings)) return { ...room, phase: 'finale' }
-      return deal(room, message.avoidIds, now, random)
+      if (room.round >= room.total || freshCards(room).length === 0) return { ...room, phase: 'finale' }
+      return deal(room, now, random)
 
     case 'backToLobby':
       if (!canRun) return room
       return {
         ...emptySmashRoom(room.hostId, room.createdAt),
         settings: room.settings,
+        library: room.library,
         players: resetScores(room).players,
       }
 
@@ -237,7 +315,7 @@ export function applySmashMessage(
       const players = { ...room.players }
       delete players[message.playerId]
       const next = { ...room, players }
-      return room.phase === 'answering' && allIn(next, now) ? reveal(next) : next
+      return room.phase === 'answering' ? settle(next, now) : next
     }
   }
 }
@@ -255,8 +333,14 @@ function allIn(room: SmashRoom, now: number) {
     players.every((p) => room.entries[p.id] || smashAway(p, now))
 }
 
-function deal(room: SmashRoom, avoidIds: string[], now: number, random: () => number): SmashRoom {
-  const card = pickCard(room, avoidIds, random)
+/** Everyone's in: close soon, but leave a moment to take an answer back. */
+function settle(room: SmashRoom, now: number): SmashRoom {
+  if (room.closing || !room.deadlineMs || !allIn(room, now)) return room
+  return { ...room, closing: true, deadlineMs: Math.min(room.deadlineMs, now + CLOSE_MS) }
+}
+
+function deal(room: SmashRoom, now: number, random: () => number): SmashRoom {
+  const card = pickCard(room, random)
   if (!card) return room
   return {
     ...room,
@@ -265,9 +349,12 @@ function deal(room: SmashRoom, avoidIds: string[], now: number, random: () => nu
     cardId: card.id,
     usedCardIds: [...room.usedCardIds, card.id],
     deadlineMs: now + room.settings.seconds * 1000,
+    fullDeadlineMs: now + room.settings.seconds * 1000,
+    closing: false,
     entries: {},
     results: {},
     gains: {},
+    fixes: [],
     firstId: null,
   }
 }
@@ -280,10 +367,9 @@ function reveal(room: SmashRoom): SmashRoom {
       .filter(([id]) => room.players[id])
       .map(([id, entry]) => [id, judge(card, entry.texts)]),
   )
-  return score({ ...room, phase: 'reveal', deadlineMs: null }, results)
+  return score({ ...retire(room), phase: 'reveal', deadlineMs: null, closing: false }, results)
 }
 
-/** Recounts the round from scratch, so accepting an answer can also move the speed bonus. */
 function score(room: SmashRoom, results: Record<string, SmashResult>): SmashRoom {
   const firstId =
     Object.keys(results)
@@ -304,7 +390,7 @@ function score(room: SmashRoom, results: Record<string, SmashResult>): SmashRoom
     players: Object.fromEntries(
       Object.values(room.players).map((p) => [
         p.id,
-        { ...p, score: p.score - (room.gains[p.id] ?? 0) + (gains[p.id] ?? 0) },
+        { ...p, score: p.score + (gains[p.id] ?? 0) },
       ]),
     ),
   }

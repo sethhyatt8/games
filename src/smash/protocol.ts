@@ -1,3 +1,5 @@
+import type { Library } from '../party/played'
+
 export const SMASH_GAME_ID = 'smash'
 export const SMASH_GAME_TITLE = 'Answer Smash'
 export const SMASH_MIN_PLAYERS = 1
@@ -19,7 +21,7 @@ export const STYLE_NAMES: Record<SmashStyle, string> = {
   both: 'Both',
 }
 export const PACK_NAMES: Record<SmashPack, string> = {
-  mix: 'Everything',
+  mix: 'Mix',
   seinfeld: 'Seinfeld',
   office: 'The Office',
   bell: 'Saved by the Bell',
@@ -59,12 +61,15 @@ export type SmashResult = 'full' | 'half' | 'miss'
 
 export type SmashMessage =
   | { type: 'settings'; settings: SmashSettings }
-  | { type: 'start'; avoidIds: string[] }
+  | { type: 'library'; library: Library }
+  | { type: 'start' }
   | { type: 'answer'; round: number; texts: string[] }
+  | { type: 'change'; round: number }
   | { type: 'timesUp'; round: number }
-  | { type: 'skip'; round: number; avoidIds: string[] }
-  | { type: 'accept'; round: number; playerId: string }
-  | { type: 'next'; round: number; avoidIds: string[] }
+  | { type: 'skip'; round: number }
+  | { type: 'fix'; playerId: string; delta: number }
+  | { type: 'undo' }
+  | { type: 'next'; round: number }
   | { type: 'backToLobby' }
   | { type: 'remove'; playerId: string }
 

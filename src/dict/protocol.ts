@@ -1,3 +1,5 @@
+import type { Library } from '../party/played'
+
 export const DICT_GAME_ID = 'dictionary'
 export const DICT_GAME_TITLE = 'Dictionary'
 export const DICT_MIN_PLAYERS = 2
@@ -39,12 +41,16 @@ export type DictOption = {
 
 export type DictMessage =
   | { type: 'settings'; settings: DictSettings }
-  | { type: 'start'; avoidIds: string[] }
+  | { type: 'library'; library: Library }
+  | { type: 'start' }
   | { type: 'write'; round: number; text: string }
   | { type: 'vote'; round: number; optionId: string }
+  | { type: 'change'; round: number }
   | { type: 'timesUp'; round: number; phase: DictPhase }
-  | { type: 'newWord'; round: number; avoidIds: string[] }
-  | { type: 'next'; round: number; avoidIds: string[] }
+  | { type: 'newWord'; round: number }
+  | { type: 'fix'; playerId: string; delta: number }
+  | { type: 'undo' }
+  | { type: 'next'; round: number }
   | { type: 'backToLobby' }
   | { type: 'remove'; playerId: string }
 

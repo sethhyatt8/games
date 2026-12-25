@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isFirebaseConfigured, rtdbListen, rtdbSet, rtdbTransaction } from '../game/rtdb'
 
 const HEARTBEAT_MS = 8000
+const CLOCK_MS = 30_000
 
 export type PartySession = { roomCode: string; name: string; role: 'tv' | 'player' }
 
@@ -13,9 +14,6 @@ export type PartyGame<Room extends BaseRoom, Message> = {
   normalize: (raw: unknown) => Room | null
   join: (room: Room, id: string, name: string, now: number) => Room | { error: string }
   apply: (room: Room, senderId: string, message: Message, now: number) => Room | { error: string }
-  /** The prompt on screen, remembered by the TV so later games start with new ones. */
-  promptId: (room: Room) => string | null
-  seenKey: string
 }
 
 function tabId() {
@@ -27,24 +25,10 @@ function tabId() {
   return id
 }
 
-/** Prompts this TV has already shown, so the next game night starts with new ones. */
-export function seenPrompts(SEEN_KEY: string): string[] {
-  try {
-    const list: unknown = JSON.parse(localStorage.getItem(SEEN_KEY) ?? '[]')
-    return Array.isArray(list) ? list.filter((id): id is string => typeof id === 'string') : []
-  } catch {
-    return []
-  }
-}
-
-function remember(SEEN_KEY: string, id: string) {
-  const list = seenPrompts(SEEN_KEY)
-  if (list.includes(id)) return
-  try {
-    localStorage.setItem(SEEN_KEY, JSON.stringify([...list, id].slice(-600)))
-  } catch {
-    // Private browsing: prompts may repeat, nothing else breaks.
-  }
+/** Every saved change adds one, so a slow, older read can never replace a newer room. */
+const revOf = (raw: unknown) => {
+  const rev = (raw as { rev?: unknown } | null)?.rev
+  return typeof rev === 'number' ? rev : 0
 }
 
 export function usePartyRoom<Room extends BaseRoom, Message>(
@@ -57,53 +41,78 @@ export function usePartyRoom<Room extends BaseRoom, Message>(
   const selfId = useMemo(() => tabId(), [])
   /** Server clock minus this device's clock, so every countdown agrees. */
   const offset = useRef(0)
+  const samples = useRef<{ trip: number; offset: number }[]>([])
   const joined = useRef(false)
+  const lastRev = useRef(0)
   const path = `games/${roomCode}`
 
   const now = useCallback(() => Date.now() + offset.current, [])
+
+  /** Asks the server to stamp its own time, and learns this device's clock error from the reply. */
+  const stamp = useCallback(async (at: string) => {
+    const before = Date.now()
+    const response = await rtdbSet(at, { '.sv': 'timestamp' })
+    const after = Date.now()
+    const server: unknown = response.ok ? await response.json() : null
+    if (typeof server !== 'number') return false
+    // The quickest recent round trip gives the most accurate answer.
+    samples.current = [
+      ...samples.current.slice(-5),
+      { trip: after - before, offset: server - (before + after) / 2 },
+    ]
+    offset.current = samples.current.reduce((a, b) => (b.trip < a.trip ? b : a)).offset
+    return true
+  }, [])
+
+  const change = useCallback(
+    (update: (latest: Room | null, raw: unknown) => Room | undefined) =>
+      rtdbTransaction(path, (raw) => {
+        const latest = game.normalize(raw)
+        const next = update(latest, raw)
+        return next === undefined || next === latest ? undefined : { ...next, rev: revOf(raw) + 1 }
+      }),
+    [game, path],
+  )
+
+  const show = useCallback(
+    (data: unknown) => {
+      if (revOf(data) < lastRev.current) return
+      const next = game.normalize(data)
+      if (!next) return
+      lastRev.current = revOf(data)
+      if (joined.current && role === 'player' && !next.players[selfId]) {
+        setFatal('You’re no longer in this room.')
+        return
+      }
+      setRoom(next)
+    },
+    [game, role, selfId],
+  )
 
   useEffect(() => {
     if (!isFirebaseConfigured()) return
     let stopped = false
     joined.current = false
-
-    const show = (data: unknown) => {
-      if (stopped) return
-      const next = game.normalize(data)
-      if (!next) return
-      if (joined.current && role === 'player' && !next.players[selfId]) {
-        setFatal('You’re no longer in this room.')
-        return
-      }
-      const prompt = role === 'tv' ? game.promptId(next) : null
-      if (prompt) remember(game.seenKey, prompt)
-      setRoom(next)
-    }
-
-    async function syncClock() {
-      const before = Date.now()
-      const response = await rtdbSet(`${path}/clock/${selfId}`, { '.sv': 'timestamp' })
-      const after = Date.now()
-      const server: unknown = response.ok ? await response.json() : null
-      if (typeof server === 'number' && after - before < 3000) {
-        offset.current = server - (before + after) / 2
-      }
-    }
+    lastRev.current = 0
 
     async function enter() {
+      // Timers are only fair if the clock is right before the first tap.
+      for (let attempt = 0; attempt < 4 && !stopped; attempt += 1) {
+        if (await stamp('games/_clock').catch(() => false)) break
+      }
+      if (stopped) return
       let problem = 'Room not found. Check the code on the TV.'
-      const result = await rtdbTransaction(path, (current) => {
-        const existing = game.normalize(current)
+      const result = await change((existing, raw) => {
         if (role === 'tv') {
-          if (existing?.hostId === selfId) return existing
-          if (current && isRecent(current, now())) {
+          if (existing?.hostId === selfId) return { ...existing }
+          if (raw && isRecent(raw, now())) {
             problem = 'That room code is already in use. Go back and start a new one.'
             return undefined
           }
-          return game.empty(selfId, now())
+          return game.empty(selfId, Math.round(now()))
         }
         if (!existing) return undefined
-        const next = game.join(existing, selfId, name, now())
+        const next = game.join(existing, selfId, name, Math.round(now()))
         if ('error' in next) {
           problem = next.error
           return undefined
@@ -117,20 +126,23 @@ export function usePartyRoom<Room extends BaseRoom, Message>(
       }
       joined.current = true
       show(result.snapshot)
-      await syncClock()
-      beat()
     }
 
     function beat() {
       if (stopped || role !== 'player' || !joined.current) return
-      void rtdbSet(`${path}/players/${selfId}/seenAt`, Math.round(now())).catch(() => undefined)
+      void stamp(`${path}/players/${selfId}/seenAt`).catch(() => undefined)
     }
 
-    const stopListening = rtdbListen(path, show)
+    const stopListening = rtdbListen(path, (data) => {
+      if (!stopped) show(data)
+    })
     enter().catch(() => {
       if (!stopped) setFatal('Couldn’t reach the game server. Check your internet connection.')
     })
     const timer = window.setInterval(beat, HEARTBEAT_MS)
+    const clock = window.setInterval(() => {
+      if (role === 'tv') void stamp('games/_clock').catch(() => undefined)
+    }, CLOCK_MS)
     const onVisible = () => {
       if (document.visibilityState === 'visible') beat()
     }
@@ -140,33 +152,32 @@ export function usePartyRoom<Room extends BaseRoom, Message>(
       stopped = true
       stopListening()
       window.clearInterval(timer)
+      window.clearInterval(clock)
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [game, name, now, path, role, selfId])
+  }, [change, game, name, now, path, role, selfId, show, stamp])
 
   const send = useCallback(
     async (message: Message) => {
       let problem: string | null = null
       try {
-        const result = await rtdbTransaction(path, (current) => {
+        const result = await change((latest) => {
           problem = null
-          const latest = game.normalize(current)
           if (!latest) return undefined
           const next = game.apply(latest, selfId, message, Math.round(now()))
           if ('error' in next) {
             problem = next.error
             return undefined
           }
-          return next === latest ? undefined : next
+          return next
         })
-        const next = game.normalize(result.snapshot)
-        if (next) setRoom(next)
+        show(result.snapshot)
         setNotice(problem)
       } catch {
         setNotice('That didn’t go through. Try again.')
       }
     },
-    [game, now, path, selfId],
+    [change, game, now, selfId, show],
   )
 
   const configured = isFirebaseConfigured()

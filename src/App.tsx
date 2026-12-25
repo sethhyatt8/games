@@ -13,6 +13,7 @@ import type { RoomSession } from './game/useGameRoom'
 import './App.css'
 import './dict/dict.css'
 import './smash/smash.css'
+import './party/party.css'
 
 const RESUME_KEY = 'games-tv-player'
 

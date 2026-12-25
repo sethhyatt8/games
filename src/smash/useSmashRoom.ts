@@ -1,7 +1,9 @@
-import { seenPrompts, usePartyRoom, type PartyGame, type PartySession } from '../party/usePartyRoom'
-import type { SmashMessage } from './protocol'
+import { useLibrary } from '../party/library'
+import { usePartyRoom, type PartyGame, type PartySession } from '../party/usePartyRoom'
+import { SMASH_GAME_ID, type SmashMessage } from './protocol'
 import {
   applySmashMessage,
+  cardById,
   emptySmashRoom,
   joinSmashRoom,
   normalizeSmashRoom,
@@ -13,12 +15,14 @@ const SMASH_GAME: PartyGame<SmashRoom, SmashMessage> = {
   normalize: normalizeSmashRoom,
   join: joinSmashRoom,
   apply: applySmashMessage,
-  promptId: (room) => room.cardId,
-  seenKey: 'games-smash-seen',
 }
 
-export const seenCardIds = () => seenPrompts(SMASH_GAME.seenKey)
+const setOf = (id: string) => cardById(id)?.pack
 
 export function useSmashRoom(session: PartySession) {
   return usePartyRoom(SMASH_GAME, session)
+}
+
+export function useSmashLibrary() {
+  return useLibrary({ gameId: SMASH_GAME_ID, oldKey: 'games-smash-seen', setOf })
 }

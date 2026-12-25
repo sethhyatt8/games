@@ -364,14 +364,12 @@ export function wordById(id: string) {
 
 export function pickWord(
   usedIds: string[],
-  avoidIds: string[] = [],
+  playedIds: string[] = [],
   random: () => number = Math.random,
-): DictWord {
+): DictWord | undefined {
   const pairs = new Set(usedIds.map((id) => wordById(id)?.pair).filter(Boolean))
-  const unused = DICT_WORDS.filter(
-    (word) => !usedIds.includes(word.id) && !(word.pair && pairs.has(word.pair)),
-  )
-  const fresh = unused.filter((word) => !avoidIds.includes(word.id))
-  const pool = fresh.length > 0 ? fresh : unused.length > 0 ? unused : DICT_WORDS
-  return pool[Math.floor(random() * pool.length)]!
+  const fresh = DICT_WORDS.filter((word) => !usedIds.includes(word.id) && !playedIds.includes(word.id))
+  const varied = fresh.filter((word) => !(word.pair && pairs.has(word.pair)))
+  const pool = varied.length > 0 ? varied : fresh
+  return pool[Math.floor(random() * pool.length)]
 }

@@ -1,4 +1,7 @@
-import { useEffect } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
+import { GameButton, PlusMinus } from '../party/Controls'
+import type { Library } from '../party/played'
+import { useLibrarySync } from '../party/useLibrarySync'
 import {
   DICT_GAME_TITLE,
   DICT_MAX_PLAYERS,
@@ -7,10 +10,18 @@ import {
   ROUND_OPTIONS,
   WRITE_SECONDS_OPTIONS,
 } from '../dict/protocol'
-import { hasVoted, isAway, rankedPlayers, sortedPlayers, type DictRoom } from '../dict/roomLogic'
+import {
+  freshWords,
+  hasVoted,
+  isAway,
+  leaderId,
+  rankedPlayers,
+  sortedPlayers,
+  type DictRoom,
+} from '../dict/roomLogic'
 import { revealProgress, secondsLeft } from '../dict/hooks'
 import { useStayAwake, useTick } from '../party/hooks'
-import { seenWordIds, useDictRoom } from '../dict/useDictRoom'
+import { WORD_SET, useDictLibrary, useDictRoom } from '../dict/useDictRoom'
 import { wordById } from '../dict/words'
 import { listNames } from '../party/names'
 import { Choice, JoinPanel, Timer } from '../party/TvParts'
@@ -19,6 +30,14 @@ export function DictTvScreen({ roomCode, onLeave }: { roomCode: string; onLeave:
   const { room, now, send, fatal, notice } = useDictRoom({ roomCode, name: 'TV', role: 'tv' })
   const time = useTick(now)
   useStayAwake()
+
+  const shared = useDictLibrary()
+  const used = useMemo(
+    () => ({ usedIds: room?.usedWordIds ?? [], set: WORD_SET, number: 1 }),
+    [room?.usedWordIds],
+  )
+  const tell = useCallback((library: Library) => void send({ type: 'library', library }), [send])
+  useLibrarySync(room, shared, used, tell)
 
   const phase = room?.phase
   const round = room?.round ?? 0
@@ -45,12 +64,19 @@ export function DictTvScreen({ roomCode, onLeave }: { roomCode: string; onLeave:
   }
 
   const word = room.wordId ? wordById(room.wordId) : undefined
-  const next = () => void send({ type: 'next', round: room.round, avoidIds: seenWordIds() })
-  const start = () => void send({ type: 'start', avoidIds: seenWordIds() })
+  const next = () => void send({ type: 'next', round: room.round })
+  const start = () => void send({ type: 'start' })
 
   if (room.phase === 'lobby') {
-    return <Lobby room={room} roomCode={roomCode} notice={notice} send={send} onStart={start} onLeave={onLeave} />
+    return <Lobby room={room} roomCode={roomCode} notice={notice} send={send} onStart={start} onLeave={onLeave} ready={shared.library !== null} onBringBack={() => shared.bringBack(WORD_SET)} />
   }
+
+  const fix = (playerId: string, delta: number) => void send({ type: 'fix', playerId, delta })
+  const undo = (
+    <button className="btn ghost" type="button" disabled={room.fixes.length === 0} onClick={() => void send({ type: 'undo' })}>
+      Undo score change
+    </button>
+  )
 
   if (room.phase === 'finale') {
     const ranked = rankedPlayers(room)
@@ -60,14 +86,12 @@ export function DictTvScreen({ roomCode, onLeave }: { roomCode: string; onLeave:
       <main className="tv tv-finale">
         <p className="tv-kicker">Final scores</p>
         <h1>{winners.length === 1 ? `${winners[0]} wins` : `${listNames(winners)} tie`}</h1>
-        <Scores room={room} />
+        <Scores room={room} onFix={fix} />
         <div className="tv-buttons">
-          <button className="btn primary" type="button" autoFocus onClick={start}>
-            Play again
-          </button>
-          <button className="btn ghost" type="button" onClick={() => void send({ type: 'backToLobby' })}>
-            Back to the lobby
-          </button>
+          <GameButton autoFocus onPress={() => void send({ type: 'backToLobby' })}>
+            Play more words
+          </GameButton>
+          {undo}
         </div>
       </main>
     )
@@ -76,7 +100,8 @@ export function DictTvScreen({ roomCode, onLeave }: { roomCode: string; onLeave:
   const header = (
     <header className="tv-top">
       <p>
-        Round {room.round} of {room.settings.rounds}
+        Word {room.round} of {room.total}
+        {room.round === 1 && room.startedBy ? ` · started by ${room.startedBy}` : ''}
       </p>
       <p>
         Room <strong>{roomCode}</strong>
@@ -84,6 +109,7 @@ export function DictTvScreen({ roomCode, onLeave }: { roomCode: string; onLeave:
     </header>
   )
 
+  const closing = room.closing ? <p className="tv-closing">That’s everyone</p> : null
   if (room.phase === 'writing') {
     const seconds = secondsLeft(room, time)
     return (
@@ -98,14 +124,23 @@ export function DictTvScreen({ roomCode, onLeave }: { roomCode: string; onLeave:
         </section>
         <footer className="tv-bottom">
           <Status room={room} time={time} done={(id) => Boolean(room.entries[id])} />
-          <button
+          <GameButton
+            key={`stop-${room.round}`}
             className="btn ghost compact"
-            type="button"
-            onClick={() => void send({ type: 'newWord', round: room.round, avoidIds: seenWordIds() })}
+            confirm="Really stop?"
+            onPress={() => void send({ type: 'backToLobby' })}
+          >
+            Stop game
+          </GameButton>
+          <GameButton
+            key={`new-${room.wordId}`}
+            className="btn ghost compact"
+            confirm="Really swap it?"
+            onPress={() => void send({ type: 'newWord', round: room.round })}
           >
             Someone knows it: new word
-          </button>
-          <Timer seconds={seconds} />
+          </GameButton>
+          {closing ?? <Timer seconds={seconds} />}
         </footer>
       </main>
     )
@@ -128,7 +163,7 @@ export function DictTvScreen({ roomCode, onLeave }: { roomCode: string; onLeave:
         </ol>
         <footer className="tv-bottom">
           <Status room={room} time={time} done={(id) => hasVoted(room, id)} />
-          <Timer seconds={secondsLeft(room, time)} />
+          {closing ?? <Timer seconds={secondsLeft(room, time)} />}
         </footer>
       </main>
     )
@@ -168,11 +203,12 @@ export function DictTvScreen({ roomCode, onLeave }: { roomCode: string; onLeave:
         <h1 className="tv-word-small">{word?.word}</h1>
         <p className="tv-task">{word?.definition}</p>
       </section>
-      <Scores room={room} />
+      <Scores room={room} onFix={fix} />
       <div className="tv-buttons">
-        <button className="btn primary" type="button" autoFocus onClick={next}>
-          {room.round >= room.settings.rounds ? 'See who won' : 'Next word'}
-        </button>
+        <GameButton key={room.round} autoFocus onPress={next}>
+          {room.round >= room.total ? 'See who won' : 'Next word'}
+        </GameButton>
+        {undo}
       </div>
     </main>
   )
@@ -185,11 +221,15 @@ type LobbyProps = {
   send: ReturnType<typeof useDictRoom>['send']
   onStart: () => void
   onLeave: () => void
+  ready: boolean
+  onBringBack: () => void
 }
 
-function Lobby({ room, roomCode, notice, send, onStart, onLeave }: LobbyProps) {
+function Lobby({ room, roomCode, notice, send, onStart, onLeave, ready, onBringBack }: LobbyProps) {
   const players = sortedPlayers(room)
   const missing = DICT_MIN_PLAYERS - players.length
+  const left = freshWords(room).length
+  const leader = players.find((player) => player.id === leaderId(room))
 
   return (
     <main className="tv tv-lobby">
@@ -231,10 +271,22 @@ function Lobby({ room, roomCode, notice, send, onStart, onLeave }: LobbyProps) {
             void send({ type: 'settings', settings: { ...room.settings, writeSeconds } })
           }
         />
+        <p className="tv-next">
+          {left === 0 ? (
+            <>
+              You’ve played every word.{' '}
+              <GameButton className="btn ghost compact" confirm="Bring back all the words?" onPress={onBringBack}>
+                Play them again
+              </GameButton>
+            </>
+          ) : (
+            `${left} new ${left === 1 ? 'word' : 'words'} left`
+          )}
+        </p>
         <div className="tv-buttons">
-          <button className="btn primary" type="button" disabled={missing > 0} onClick={onStart}>
+          <GameButton disabled={missing > 0 || left === 0 || !ready} onPress={onStart}>
             {missing > 0 ? `Need ${missing} more to start` : 'Start game'}
-          </button>
+          </GameButton>
           <button
             className="btn ghost"
             type="button"
@@ -246,6 +298,7 @@ function Lobby({ room, roomCode, notice, send, onStart, onLeave }: LobbyProps) {
             All games
           </button>
         </div>
+        {leader ? <p className="tv-small">{leader.name}’s phone can also start the game and fix scores.</p> : null}
         {notice ? <p role="alert">{notice}</p> : null}
       </section>
     </main>
@@ -265,15 +318,17 @@ function Status({ room, time, done }: { room: DictRoom; time: number; done: (id:
   )
 }
 
-function Scores({ room }: { room: DictRoom }) {
-  const ranked = rankedPlayers(room)
+function Scores({ room, onFix }: { room: DictRoom; onFix: (playerId: string, delta: number) => void }) {
+  // Rows hold still while scores are being fixed, and only sort at the end.
+  const ranked = room.phase === 'finale' ? rankedPlayers(room) : sortedPlayers(room)
+  const best = Math.max(...ranked.map((player) => player.score))
   return (
     <ol className={ranked.length > 4 ? 'tv-scores two' : 'tv-scores'}>
       {ranked.map((player) => (
-        <li key={player.id} className={player.score > 0 && player.score === ranked[0]?.score ? 'leader' : undefined}>
+        <li key={player.id} className={player.score > 0 && player.score === best ? 'leader' : undefined}>
           <span>{player.name}</span>
-          {room.phase === 'reveal' && room.gains[player.id] ? <em>+{room.gains[player.id]}</em> : null}
-          <strong>{player.score}</strong>
+          {room.phase === 'reveal' && room.gains[player.id] ? <em>{room.gains[player.id]! > 0 ? '+' : ''}{room.gains[player.id]}</em> : null}
+          <PlusMinus name={player.name} score={player.score} onFix={(delta) => onFix(player.id, delta)} />
         </li>
       ))}
     </ol>

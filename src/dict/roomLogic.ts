@@ -1,5 +1,7 @@
 import { sanitizeName } from '../game/protocol'
-import { matchesReal, plain, tidy } from './match'
+import { EMPTY_LIBRARY, normalizeLibrary, type Library } from '../party/played'
+import { fixScore, normalizeFixes, undoFix, type ScoreFix } from '../party/scores'
+import { matchesReal, plain, tidy, titleCase } from './match'
 import {
   DEFAULT_DICT_SETTINGS,
   DICT_GAME_ID,
@@ -17,10 +19,12 @@ import {
   type DictPlayer,
   type DictSettings,
 } from './protocol'
-import { pickWord, wordById } from './words'
+import { DICT_WORDS, pickWord, wordById } from './words'
 
-/** A player whose phone has been silent this long no longer holds up the round. */
-const AWAY_MS = 45_000
+/** A phone this quiet has left, or is asleep in a pocket. Shorter gaps are just people thinking. */
+const AWAY_MS = 120_000
+/** Once everyone is in, there's this long to hit "Change it". */
+const CLOSE_MS = 2500
 
 export type DictRoom = {
   gameId: typeof DICT_GAME_ID
@@ -33,11 +37,20 @@ export type DictRoom = {
   round: number
   wordId: string | null
   usedWordIds: string[]
+  /** Words in this game. */
+  total: number
+  library: Library
+  /** Whose phone started the game, or null for the TV. */
+  startedBy: string | null
   deadlineMs: number | null
+  /** The deadline before everyone finished early. */
+  fullDeadlineMs: number | null
+  closing: boolean
   entries: Record<string, DictEntry>
   options: DictOption[]
   votes: Record<string, string>
   gains: Record<string, number>
+  fixes: ScoreFix[]
   revealedAtMs: number | null
 }
 
@@ -52,11 +65,17 @@ export function emptyDictRoom(hostId: string, now: number): DictRoom {
     round: 0,
     wordId: null,
     usedWordIds: [],
+    total: 0,
+    library: EMPTY_LIBRARY,
+    startedBy: null,
     deadlineMs: null,
+    fullDeadlineMs: null,
+    closing: false,
     entries: {},
     options: [],
     votes: {},
     gains: {},
+    fixes: [],
     revealedAtMs: null,
   }
 }
@@ -93,7 +112,12 @@ export function normalizeDictRoom(raw: unknown): DictRoom | null {
     round: asNumber(raw.round) ?? 0,
     wordId: typeof raw.wordId === 'string' ? raw.wordId : null,
     usedWordIds: asList(raw.usedWordIds).filter((id): id is string => typeof id === 'string'),
+    total: asNumber(raw.total) ?? 0,
+    library: normalizeLibrary(raw.library),
+    startedBy: typeof raw.startedBy === 'string' ? raw.startedBy : null,
     deadlineMs: asNumber(raw.deadlineMs),
+    fullDeadlineMs: asNumber(raw.fullDeadlineMs),
+    closing: raw.closing === true,
     entries,
     options: asList(raw.options).flatMap((value) =>
       isRecord(value) && typeof value.id === 'string' && typeof value.text === 'string'
@@ -109,6 +133,7 @@ export function normalizeDictRoom(raw: unknown): DictRoom | null {
     ),
     votes: onlyValues(raw.votes, (value): value is string => typeof value === 'string'),
     gains: onlyValues(raw.gains, (value): value is number => typeof value === 'number'),
+    fixes: normalizeFixes(raw.fixes),
     revealedAtMs: asNumber(raw.revealedAtMs),
   }
 }
@@ -167,6 +192,7 @@ function takeOver(room: DictRoom, oldId: string, newId: string, now: number): Di
     entries: move(room.entries),
     votes: move(room.votes),
     gains: move(room.gains),
+    fixes: room.fixes.map((fix) => (fix.playerId === oldId ? { ...fix, playerId: newId } : fix)),
     options: room.options.map((option) => ({
       ...option,
       authorIds: option.authorIds.map((id) => (id === oldId ? newId : id)),
@@ -190,6 +216,10 @@ export function applyDictMessage(
       if (!canRun || room.phase !== 'lobby') return room
       return { ...room, settings: sanitizeDictSettings(message.settings) }
 
+    case 'library':
+      if (!isTv || (room.phase !== 'lobby' && room.phase !== 'finale')) return room
+      return { ...room, library: normalizeLibrary(message.library) }
+
     case 'start': {
       if (!canRun || (room.phase !== 'lobby' && room.phase !== 'finale')) return room
       if (Object.keys(room.players).length < DICT_MIN_PLAYERS) {
@@ -198,7 +228,20 @@ export function applyDictMessage(
       const players = Object.fromEntries(
         Object.values(room.players).map((player) => [player.id, { ...player, score: 0 }]),
       )
-      return beginRound({ ...room, players, round: 0, usedWordIds: [] }, message.avoidIds, now, random)
+      const left = freshWords(room).length
+      if (left === 0) return { error: 'You’ve played every word. Bring them back on the TV to play again.' }
+      return beginRound(
+        {
+          ...room,
+          players,
+          round: 0,
+          usedWordIds: [],
+          total: Math.min(room.settings.rounds, left),
+          startedBy: isTv ? null : (room.players[senderId]?.name ?? null),
+        },
+        now,
+        random,
+      )
     }
 
     case 'write': {
@@ -209,7 +252,7 @@ export function applyDictMessage(
       if (!plain(text)) return { error: 'Write a definition first.' }
       const real = matchesReal(text, word.definition)
       const next = { ...room, entries: { ...room.entries, [senderId]: { text, real } } }
-      return everyone(next, now, (id) => Boolean(next.entries[id])) ? openVoting(next, now, random) : next
+      return settle(next, now)
     }
 
     case 'vote': {
@@ -219,7 +262,23 @@ export function applyDictMessage(
       if (!option) return room
       if (option.authorIds.includes(senderId)) return { error: 'You can’t vote for your own.' }
       const next = { ...room, votes: { ...room.votes, [senderId]: option.id } }
-      return everyone(next, now, (id) => hasVoted(next, id)) ? reveal(next, now) : next
+      return settle(next, now)
+    }
+
+    case 'change': {
+      if (message.round !== room.round) return room
+      const reopened = { ...room, closing: false, deadlineMs: room.fullDeadlineMs }
+      if (room.phase === 'writing' && room.entries[senderId] && !room.entries[senderId].real) {
+        const entries = { ...room.entries }
+        delete entries[senderId]
+        return { ...reopened, entries }
+      }
+      if (room.phase === 'voting' && room.votes[senderId]) {
+        const votes = { ...room.votes }
+        delete votes[senderId]
+        return { ...reopened, votes }
+      }
+      return room
     }
 
     case 'timesUp':
@@ -236,18 +295,33 @@ export function applyDictMessage(
 
     case 'newWord':
       if (!canRun || room.phase !== 'writing' || message.round !== room.round) return room
-      return beginRound({ ...room, round: room.round - 1 }, message.avoidIds, now, random)
+      {
+        const next = retire(room)
+        const left = freshWords(next).length
+        if (left === 0) return { ...next, phase: 'finale', deadlineMs: null, closing: false }
+        const round = room.round - 1
+        return beginRound({ ...next, round, total: Math.min(room.total, round + left) }, now, random)
+      }
+
+    case 'fix':
+      if (!canRun || (room.phase !== 'reveal' && room.phase !== 'finale')) return room
+      return fixScore(room, message.playerId, message.delta)
+
+    case 'undo':
+      if (!canRun || (room.phase !== 'reveal' && room.phase !== 'finale')) return room
+      return undoFix(room)
 
     case 'next':
       if (!canRun || room.phase !== 'reveal' || message.round !== room.round) return room
-      if (room.round >= room.settings.rounds) return { ...room, phase: 'finale', deadlineMs: null }
-      return beginRound(room, message.avoidIds, now, random)
+      if (room.round >= room.total || freshWords(room).length === 0) return { ...room, phase: 'finale', deadlineMs: null }
+      return beginRound(room, now, random)
 
     case 'backToLobby':
       if (!canRun) return room
       return {
         ...emptyDictRoom(room.hostId, room.createdAt),
         settings: room.settings,
+        library: room.library,
         players: Object.fromEntries(
           Object.values(room.players).map((player) => [player.id, { ...player, score: 0 }]),
         ),
@@ -259,15 +333,31 @@ export function applyDictMessage(
       delete players[message.playerId]
       const next = { ...room, players }
       if (Object.keys(players).length === 0) return next
-      if (room.phase === 'writing' && everyone(next, now, (id) => Boolean(next.entries[id]))) {
-        return openVoting(next, now, random)
-      }
-      if (room.phase === 'voting' && everyone(next, now, (id) => hasVoted(next, id))) {
-        return reveal(next, now)
-      }
-      return next
+      return settle(next, now)
     }
   }
+}
+
+/** Words nobody has played yet. */
+export function freshWords(room: Pick<DictRoom, 'library' | 'usedWordIds'>) {
+  const gone = new Set([...room.library.played, ...room.usedWordIds])
+  return DICT_WORDS.filter((word) => !gone.has(word.id))
+}
+
+/** A word leaves the pool for good once its meaning is shown or it's swapped out. */
+function retire(room: DictRoom): DictRoom {
+  if (!room.wordId || room.library.played.includes(room.wordId)) return room
+  return { ...room, library: { ...room.library, played: [...room.library.played, room.wordId] } }
+}
+
+/** Everyone's in: close soon, but leave a moment to take an answer back. */
+function settle(room: DictRoom, now: number): DictRoom {
+  if (room.closing || !room.deadlineMs) return room
+  const done =
+    room.phase === 'writing'
+      ? everyone(room, now, (id) => Boolean(room.entries[id]))
+      : room.phase === 'voting' && everyone(room, now, (id) => hasVoted(room, id))
+  return done ? { ...room, closing: true, deadlineMs: Math.min(room.deadlineMs, now + CLOSE_MS) } : room
 }
 
 export function hasVoted(room: DictRoom, id: string) {
@@ -284,8 +374,9 @@ function everyone(room: DictRoom, now: number, done: (id: string) => boolean) {
     players.every((player) => done(player.id) || isAway(player, now))
 }
 
-function beginRound(room: DictRoom, avoidIds: string[], now: number, random: () => number): DictRoom {
-  const word = pickWord(room.usedWordIds, avoidIds, random)
+function beginRound(room: DictRoom, now: number, random: () => number): DictRoom {
+  const word = pickWord(room.usedWordIds, room.library.played, random)
+  if (!word) return { ...room, phase: 'finale', deadlineMs: null }
   return {
     ...room,
     phase: 'writing',
@@ -293,10 +384,13 @@ function beginRound(room: DictRoom, avoidIds: string[], now: number, random: () 
     wordId: word.id,
     usedWordIds: [...room.usedWordIds, word.id],
     deadlineMs: now + room.settings.writeSeconds * 1000,
+    fullDeadlineMs: now + room.settings.writeSeconds * 1000,
+    closing: false,
     entries: {},
     options: [],
     votes: {},
     gains: {},
+    fixes: [],
     revealedAtMs: null,
   }
 }
@@ -315,13 +409,15 @@ function openVoting(room: DictRoom, now: number, random: () => number): DictRoom
   const options = shuffle(
     [...fakes.values(), { id: '', text: word.definition, authorIds: [], real: true }],
     random,
-  ).map((option, index) => ({ ...option, id: String.fromCharCode(65 + index) }))
+  ).map((option, index) => ({ ...option, text: titleCase(option.text), id: String.fromCharCode(65 + index) }))
   const next: DictRoom = {
     ...room,
     phase: 'voting',
     options,
     votes: {},
     deadlineMs: now + VOTE_SECONDS * 1000,
+    fullDeadlineMs: now + VOTE_SECONDS * 1000,
+    closing: false,
   }
   // Nothing to choose between if nobody wrote a fake.
   return fakes.size === 0 ? reveal(next, now) : next
@@ -342,9 +438,10 @@ function reveal(room: DictRoom, now: number): DictRoom {
     for (const authorId of option.authorIds) give(authorId, POINTS.fooledOne)
   }
   return {
-    ...room,
+    ...retire(room),
     phase: 'reveal',
     deadlineMs: null,
+    closing: false,
     revealedAtMs: now,
     gains,
     players: Object.fromEntries(

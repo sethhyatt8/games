@@ -1,4 +1,7 @@
-import { useEffect } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
+import { GameButton, PlusMinus } from '../party/Controls'
+import type { Library } from '../party/played'
+import { useLibrarySync } from '../party/useLibrarySync'
 import { useStayAwake, useTick } from '../party/hooks'
 import { listNames } from '../party/names'
 import { Choice, JoinPanel, Timer } from '../party/TvParts'
@@ -16,13 +19,15 @@ import {
 import {
   SMASH_GRACE_MS,
   cardById,
-  gameLength,
+  freshCards,
+  roundName,
   smashAway,
+  smashLeaderId,
   smashPlayers,
   smashRanked,
   type SmashRoom,
 } from '../smash/roomLogic'
-import { seenCardIds, useSmashRoom } from '../smash/useSmashRoom'
+import { useSmashLibrary, useSmashRoom } from '../smash/useSmashRoom'
 
 type Send = ReturnType<typeof useSmashRoom>['send']
 
@@ -30,6 +35,18 @@ export function SmashTvScreen({ roomCode, onLeave }: { roomCode: string; onLeave
   const { room, now, send, fatal, notice } = useSmashRoom({ roomCode, name: 'TV', role: 'tv' })
   const time = useTick(now)
   useStayAwake()
+
+  const shared = useSmashLibrary()
+  const used = useMemo(
+    () => ({
+      usedIds: room?.usedCardIds ?? [],
+      set: room?.settings.pack ?? 'mix',
+      number: room?.setNumber ?? 1,
+    }),
+    [room?.settings.pack, room?.setNumber, room?.usedCardIds],
+  )
+  const tell = useCallback((library: Library) => void send({ type: 'library', library }), [send])
+  useLibrarySync(room, shared, used, tell)
 
   const answering = room?.phase === 'answering'
   const round = room?.round ?? 0
@@ -55,33 +72,38 @@ export function SmashTvScreen({ roomCode, onLeave }: { roomCode: string; onLeave
     )
   }
 
-  const start = () => void send({ type: 'start', avoidIds: seenCardIds() })
+  const start = () => void send({ type: 'start' })
   if (room.phase === 'lobby') {
-    return <Lobby room={room} roomCode={roomCode} notice={notice} send={send} onStart={start} onLeave={onLeave} />
+    return <Lobby room={room} roomCode={roomCode} notice={notice} send={send} onStart={start} onLeave={onLeave} ready={shared.library !== null} onBringBack={shared.bringBack} />
   }
+
+  const fix = (playerId: string, delta: number) => void send({ type: 'fix', playerId, delta })
+  const undo = (
+    <button className="btn ghost" type="button" disabled={room.fixes.length === 0} onClick={() => void send({ type: 'undo' })}>
+      Undo score change
+    </button>
+  )
 
   if (room.phase === 'finale') {
     const ranked = smashRanked(room)
     const winners = ranked.filter((p) => p.score === ranked[0]?.score).map((p) => p.name)
     return (
       <main className="tv">
-        <p className="tv-kicker">Final scores</p>
+        <p className="tv-kicker">{roundName(room)}: final scores</p>
         <h1>{winners.length === 1 ? `${winners[0]} wins` : `${listNames(winners)} tie`}</h1>
         <ol className={ranked.length > 4 ? 'tv-scores two' : 'tv-scores'}>
           {ranked.map((p) => (
             <li key={p.id} className={p.score > 0 && p.score === ranked[0]?.score ? 'leader' : undefined}>
               <span>{p.name}</span>
-              <strong>{p.score}</strong>
+              <PlusMinus name={p.name} score={p.score} onFix={(delta) => fix(p.id, delta)} />
             </li>
           ))}
         </ol>
         <div className="tv-buttons">
-          <button className="btn primary" type="button" autoFocus onClick={start}>
-            Play again
-          </button>
-          <button className="btn ghost" type="button" onClick={() => void send({ type: 'backToLobby' })}>
-            Change the settings
-          </button>
+          <GameButton autoFocus onPress={() => void send({ type: 'backToLobby' })}>
+            Pick the next round
+          </GameButton>
+          {undo}
         </div>
       </main>
     )
@@ -90,11 +112,11 @@ export function SmashTvScreen({ roomCode, onLeave }: { roomCode: string; onLeave
   const card = cardById(room.cardId)
   if (!card) return null
   const swap = card.kind === 'swap'
-  const total = gameLength(room.settings)
   const header = (
     <header className="tv-top">
       <p>
-        {round} of {total}
+        {roundName(room)} · {round} of {room.total}
+        {round === 1 && room.startedBy ? ` · started by ${room.startedBy}` : ''}
       </p>
       <p>
         Room <strong>{roomCode}</strong>
@@ -128,14 +150,27 @@ export function SmashTvScreen({ roomCode, onLeave }: { roomCode: string; onLeave
               </li>
             ))}
           </ul>
-          <button
+          <GameButton
+            key={`stop-${round}`}
             className="btn ghost compact"
-            type="button"
-            onClick={() => void send({ type: 'skip', round, avoidIds: seenCardIds() })}
+            confirm="Really stop?"
+            onPress={() => void send({ type: 'backToLobby' })}
+          >
+            Stop game
+          </GameButton>
+          <GameButton
+            key={`skip-${room.cardId}`}
+            className="btn ghost compact"
+            confirm="Really skip?"
+            onPress={() => void send({ type: 'skip', round })}
           >
             Skip this one
-          </button>
-          <Timer seconds={Math.min(room.settings.seconds, Math.max(0, seconds))} />
+          </GameButton>
+          {room.closing ? (
+            <p className="tv-closing">That’s everyone</p>
+          ) : (
+            <Timer seconds={Math.min(room.settings.seconds, Math.max(0, seconds))} />
+          )}
         </footer>
       </main>
     )
@@ -162,7 +197,7 @@ export function SmashTvScreen({ roomCode, onLeave }: { roomCode: string; onLeave
         )}
       </section>
       <ol className={Object.keys(room.players).length > 4 ? 'smash-results two' : 'smash-results'}>
-        {smashRanked(room).map((p) => {
+        {smashPlayers(room).map((p) => {
           const entry = room.entries[p.id]
           const result = room.results[p.id]
           return (
@@ -171,35 +206,23 @@ export function SmashTvScreen({ roomCode, onLeave }: { roomCode: string; onLeave
                 <span>{p.name}</span>
                 <small>{entry ? entry.texts.filter(Boolean).join(' / ') : 'No answer'}</small>
               </div>
-              {entry && result !== 'full' ? (
-                <button
-                  className="btn ghost compact"
-                  type="button"
-                  onClick={() => void send({ type: 'accept', round, playerId: p.id })}
-                >
-                  Count it
-                </button>
-              ) : null}
               {room.gains[p.id] ? (
                 <em>
-                  +{room.gains[p.id]}
+                  {room.gains[p.id]! > 0 ? '+' : ''}
+                  {room.gains[p.id]}
                   {room.firstId === p.id ? ' first' : ''}
                 </em>
               ) : null}
-              <strong>{p.score}</strong>
+              <PlusMinus name={p.name} score={p.score} onFix={(delta) => fix(p.id, delta)} />
             </li>
           )
         })}
       </ol>
       <div className="tv-buttons">
-        <button
-          className="btn primary"
-          type="button"
-          autoFocus
-          onClick={() => void send({ type: 'next', round, avoidIds: seenCardIds() })}
-        >
-          {round >= total ? 'See who won' : 'Next one'}
-        </button>
+        <GameButton key={`next-${round}`} autoFocus onPress={() => void send({ type: 'next', round })}>
+          {round >= room.total ? 'See who won' : 'Next one'}
+        </GameButton>
+        {undo}
       </div>
     </main>
   )
@@ -212,6 +235,8 @@ function Lobby({
   send,
   onStart,
   onLeave,
+  ready,
+  onBringBack,
 }: {
   room: SmashRoom
   roomCode: string
@@ -219,11 +244,21 @@ function Lobby({
   send: Send
   onStart: () => void
   onLeave: () => void
+  ready: boolean
+  onBringBack: (set: string) => void
 }) {
   const players = smashPlayers(room)
   const set = (change: Partial<SmashSettings>) =>
     void send({ type: 'settings', settings: { ...room.settings, ...change } })
-  const length = gameLength(room.settings)
+  const left = freshCards(room).length
+  const length = Math.min(room.settings.count, left)
+  const leader = players.find((p) => p.id === smashLeaderId(room))
+  const sets = Object.fromEntries(
+    PACK_OPTIONS.map((pack) => {
+      const n = freshCards({ ...room, settings: { ...room.settings, pack } }).length
+      return [pack, n === 0 ? `${PACK_NAMES[pack]} ✓` : `${PACK_NAMES[pack]} (${n})`]
+    }),
+  )
   return (
     <main className="tv tv-lobby">
       <section className="tv-join">
@@ -255,14 +290,32 @@ function Lobby({
           {players.length === 0 ? <li className="empty">Waiting for the first phone</li> : null}
         </ul>
         <Choice label="Play" options={STYLE_OPTIONS} names={STYLE_NAMES} value={room.settings.style} onPick={(style) => set({ style })} />
-        <Choice label="Cards" options={PACK_OPTIONS} names={PACK_NAMES} value={room.settings.pack} onPick={(pack) => set({ pack })} />
+        <Choice label="Cards" options={PACK_OPTIONS} names={sets} value={room.settings.pack} onPick={(pack) => set({ pack })} />
         <Choice label="How many" options={COUNT_OPTIONS} value={room.settings.count} onPick={(count) => set({ count })} />
         <Choice label="Seconds each" options={SECONDS_OPTIONS} value={room.settings.seconds} onPick={(seconds) => set({ seconds })} />
-        {length < room.settings.count ? <p className="tv-task">This set has {length}, so the game will be shorter.</p> : null}
+        <p className="tv-next">
+          {left === 0 ? (
+            <>
+              You’ve played all of these.{' '}
+              <GameButton
+                key={`${room.settings.pack}-${room.settings.style}`}
+                className="btn ghost compact"
+                confirm="Bring back all the clues?"
+                onPress={() => onBringBack(room.settings.pack)}
+              >
+                Play them again
+              </GameButton>
+            </>
+          ) : (
+            <>
+              Up next: <strong>{roundName(room)}</strong>, {length} new {length === 1 ? 'clue' : 'clues'}
+            </>
+          )}
+        </p>
         <div className="tv-buttons">
-          <button className="btn primary" type="button" disabled={players.length === 0} onClick={onStart}>
-            {players.length === 0 ? 'Need a player to start' : 'Start game'}
-          </button>
+          <GameButton disabled={players.length === 0 || left === 0 || !ready} onPress={onStart}>
+            {players.length === 0 ? 'Need a player to start' : `Start ${roundName(room)}`}
+          </GameButton>
           <button
             className="btn ghost"
             type="button"
@@ -274,6 +327,7 @@ function Lobby({
             All games
           </button>
         </div>
+        {leader ? <p className="tv-small">{leader.name}’s phone can also start the game and fix scores.</p> : null}
         {notice ? <p role="alert">{notice}</p> : null}
       </section>
     </main>
