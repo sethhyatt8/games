@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Storm Conductor</title>
+<meta name="claude:search" content="Storm Conductor is a mixed reality tabletop game for headsets, with a mouse and touch preview. A tiny living island floats in the sea and you shape its weather: fan wind into sails, lift clouds out of the water, squeeze them into rain and shake them into lightning. The weather also plays the music.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;600;700;800&display=swap">
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%}body{font:500 17px/1.4 "Baloo 2","Trebuchet MS",system-ui,sans-serif;color:#fff;background:#2b2350;overflow:hidden}
+#stage{--night:0;--storm:0;position:fixed;inset:0;background:linear-gradient(#ffb59a,#ffe0b0 60%,#f7c993)}
+#stage::before,#stage::after{content:"";position:absolute;inset:0;transition:opacity .8s}#stage::before{background:linear-gradient(#5b5f7e,#a29bb0 60%,#8b8296);opacity:var(--storm)}#stage::after{background:linear-gradient(#0f1440,#2b2a66 60%,#3a2f63);opacity:var(--night)}
+#stage canvas{position:absolute;inset:0;z-index:1;width:100%!important;height:100%!important;touch-action:none;display:block}
+header{position:fixed;z-index:2;top:0;left:0;right:0;padding:14px 18px;text-align:center;pointer-events:none}
+header>div{display:inline-block;max-width:min(680px,94vw);padding:10px 26px 12px;border-radius:26px;background:rgba(36,25,72,.86)}
+#sub{margin:0;color:#ffd75e;font-weight:600;font-size:15px}h1{margin:0;font-size:clamp(26px,5vw,38px);line-height:1.05;font-weight:800}#hint{margin:4px 0 0;white-space:pre-line}
+footer{position:fixed;z-index:2;bottom:0;left:0;right:0;padding:12px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center;pointer-events:none}
+button{pointer-events:auto;min-height:46px;padding:4px 18px;border:0;border-radius:23px;background:#fff6e6;color:#3b2a6b;font:700 17px "Baloo 2","Trebuchet MS",sans-serif;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+button:focus-visible{outline:3px solid #3b2a6b;outline-offset:2px}#squeeze{background:#3b2a6b;color:#fff;min-width:170px}#xr{background:#ffcf2e}#xr[hidden]{display:none}#note{flex-basis:100%;margin:0;text-align:center;color:#3b1220}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.min.js"}}</script></head>
+<body><div id="stage"></div>
+<header><div><p id="sub">First movement</p><h1 id="title">First Breath</h1><p id="hint">Warming up the orchestra.</p></div></header>
+<footer><button id="xr" hidden>Play in headset</button><button id="squeeze">Squeeze (Space)</button><button id="again">Start again</button><button id="skip">Next</button><button id="open">Open Sky</button><button id="sound">Sound off</button><p id="note"></p></footer>
+<script type="module" src="main.js"></script></body></html>
