@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Crew of Me</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=Familjen+Grotesk:wght@500;700&display=swap">
+<style>
+:root{color-scheme:dark;--cream:#f6e9d0;--ink:#14282e;--red:#e4472f}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#173f49;color:var(--cream);font:500 18px/1.45 "Familjen Grotesk",system-ui,sans-serif}
+canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#title{position:fixed;inset:0;overflow:auto;pointer-events:none;display:flex;padding:clamp(18px,4vw,52px)}
+#title>div{pointer-events:auto;margin-top:auto;width:min(100%,440px);background:var(--cream);color:var(--ink);padding:26px 28px 22px;border-radius:4px}
+h1{font:400 clamp(40px,6vw,60px)/.95 "Dela Gothic One",system-ui,sans-serif;margin:0 0 14px;color:var(--red)}
+p{margin:0 0 16px}
+.row{display:flex;flex-wrap:wrap;gap:10px}
+button{font:700 18px/1.1 "Familjen Grotesk",system-ui,sans-serif;min-height:48px;padding:12px 18px;border-radius:4px;border:2px solid var(--ink);background:transparent;color:var(--ink);cursor:pointer}
+button.main{background:var(--red);border-color:var(--red);color:#fff}
+button:hover{filter:brightness(1.08)}button:focus-visible{outline:3px solid #2f6bdb;outline-offset:2px}button:disabled{opacity:.45;cursor:default}
+#shifts{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin:4px 0 18px}
+#shifts button{padding:0;min-height:44px}#shifts button[aria-pressed=true]{background:var(--ink);color:var(--cream)}
+#shifts button.done::after{content:" ★";color:#c98600}
+#pick{margin:0 0 6px;font-weight:700}
+#status{margin:14px 0 0;font-size:16px}
+#hud{position:fixed;inset:auto 0 0 0;padding:10px 14px;display:flex;gap:6px 18px;flex-wrap:wrap;align-items:center;justify-content:center;background:#14282ee6;font-size:16px}
+#hud button{color:var(--cream);border-color:var(--cream);min-height:44px;padding:8px 14px;font-size:16px}
+[hidden]{display:none!important}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.min.js"}}</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<main id="title"><div>
+  <h1>Crew of Me</h1>
+  <p>The star foundry needs a crew of four, and only you turned up. Work one job. Then the shift starts over, and you work the next one beside yourself.</p>
+  <p id="pick">Shift 1: Two Keys</p>
+  <div id="shifts" role="group" aria-label="Choose a shift"></div>
+  <div class="row"><button id="goXR" class="main" disabled>Play in VR</button><button id="goMouse" disabled>Play with a mouse</button></div>
+  <p id="status" role="status">Loading the foundry…</p>
+</div></main>
+<div id="hud" hidden>
+  <span><b>Hold the button</b> to grab, drag to move</span><span><b>Drop on a target</b> to throw</span>
+  <button id="swap">Use other hand (Space)</button><button id="quit">Leave</button>
+</div>
+<script>addEventListener('error',e=>{const s=document.getElementById('status');if(s&&!window.crew)s.textContent='The game could not load ('+(e.message||'a file was blocked')+'). Check the connection and reload.'},true)</script>
+<script type="module" src="main.js"></script>
+</body>
+</html>

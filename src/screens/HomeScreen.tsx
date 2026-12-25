@@ -20,6 +20,7 @@ const HEADSET_GAMES = [
   { href: './echo-cave/', title: 'Echo Cave', blurb: 'A pitch-dark cave. You only see what sound touches, and something is listening. Quest 3 or a computer.' },
   { href: './keepers-tide/', title: 'The Keeper’s Tide', blurb: 'Escape a flooding sea cave under a lighthouse in about 20 minutes. Quest 3 or a computer.' },
   { href: './storm-conductor/', title: 'Storm Conductor', blurb: 'Make the weather over a tiny island with your hands, and the music follows. Quest 3 or a mouse.' },
+  { href: './crew-of-me/', title: 'Crew of Me', blurb: 'Run a star foundry built for four by teaming up with recordings of yourself. Quest 3 or a mouse.' },
 ]
 
 type HomeScreenProps = {
