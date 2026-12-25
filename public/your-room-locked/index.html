@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Your Room, Locked</title>
+<meta name="claude:search" content="Your Room, Locked is a hands-only mixed reality escape room for Quest 3. It reads the shape of the real room, hides clues on the walls and behind furniture, and the player solves three linked puzzles by pinching, grabbing, touching and walking. It also has a mouse-and-keyboard preview in a pretend room with mulberry wallpaper, a brass lantern and moths. WebXR puzzle game.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@500;700&family=IM+Fell+English&display=swap">
+<style>
+:root{color-scheme:dark;--paper:#f3e6cf;--ink:#2b1420;--coral:#ff7350;--mulberry:#3a1a28}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--mulberry);color:var(--paper);font:500 17px/1.45 "Alegreya Sans",system-ui,sans-serif;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:flex-end;padding:clamp(18px,5vw,56px);background:linear-gradient(80deg,#2b1220fa 0,#2b1220e0 42%,#2b122000 72%);overflow:auto}
+#start>div{max-width:620px}
+h1{font:400 clamp(42px,8vw,84px)/1 "IM Fell English",Georgia,serif;margin:0 0 14px;text-wrap:balance}
+p{margin:0 0 18px;max-width:56ch}
+.row{display:flex;flex-wrap:wrap;gap:12px}
+button{font:700 18px/1.2 "Alegreya Sans",system-ui,sans-serif;min-height:52px;padding:12px 22px;border:2px solid var(--paper);border-radius:6px;background:#2b1220cc;color:var(--paper);cursor:pointer}
+button.main{background:var(--coral);border-color:var(--coral);color:var(--ink)}
+button:hover{filter:brightness(1.1)}button:focus-visible{outline:3px solid #fff;outline-offset:3px}
+#status{margin:16px 0 0;min-height:1.5em}
+#start small{display:block;font-size:14px;margin-top:8px;color:#dfcdb8}
+#hud{position:fixed;inset:auto 0 0 0;padding:12px 16px;display:flex;gap:8px 18px;flex-wrap:wrap;align-items:center;justify-content:center;background:#2b1220d9;font-size:15px}
+#hud b{color:#fff}#hud button{min-height:44px;padding:8px 14px;font-size:15px}
+#toast{position:fixed;left:50%;top:22px;transform:translateX(-50%);width:max-content;max-width:min(92vw,560px);background:var(--paper);color:var(--ink);padding:12px 18px;border-radius:6px;font-size:18px;text-align:center;pointer-events:none}
+.pad{display:none}@media(pointer:coarse){.pad{display:inline-block}.keys{display:none}}
+[hidden]{display:none!important}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.min.js"}}</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<main id="start"><div>
+  <h1>Your Room, Locked</h1>
+  <p>Someone has locked your door from the inside. Their lantern, their moths and their clues are on your real walls and behind your real furniture. Hands only: pinch, grab, touch and walk. About ten minutes.</p>
+  <div class="row">
+    <button id="goXR" class="main" disabled>Play in my room</button>
+    <button id="goPreview" disabled>Try it on this screen</button>
+  </div>
+  <p id="status" role="status">Loading the game…</p>
+  <small>Your room scan is only used inside the headset while you play. It is never saved or sent.</small>
+</div></main>
+<div id="hud" hidden>
+  <span class="keys"><b>W A S D</b> walk</span><span><b>Drag</b> look</span><span><b>Click</b> pinch</span><span class="keys"><b>C</b> crouch</span><span class="keys"><b>F</b> put lantern down</span>
+  <button class="pad" id="padF">Forward</button><button class="pad" id="padB">Back</button>
+  <button id="hintBtn">Hint</button><button id="quit">Leave</button>
+</div>
+<div id="toast" role="status" hidden></div>
+<script>
+addEventListener('error',e=>{const s=document.getElementById('status');if(s&&!window.yrl)s.textContent='The game could not load ('+(e.message||'a file was blocked')+'). Check the connection and reload.'},true);
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+/* ───────────── helpers ───────────── */
+const $=id=>document.getElementById(id);
+const V=(x=0,y=0,z=0)=>new THREE.Vector3(x,y,z);
+const UP=V(0,1,0), TAU=Math.PI*2, DEG=Math.PI/180;
+const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
+const rnd=(a=1,b)=>b===undefined?Math.random()*a:a+Math.random()*(b-a);
+const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.floor(rnd(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+const PAPER='#f3e6cf',INK='#2b1420',CORAL='#ff7350';
+const SERIF='"IM Fell English",Georgia,serif',SANS='"Alegreya Sans",system-ui,sans-serif';
+
+/* ───────────── renderer ───────────── */
+const renderer=new THREE.WebGLRenderer({canvas:$('c'),antialias:true,alpha:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.xr.enabled=true;renderer.xr.setFoveation(.4);
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(68,1,.03,60);
+const W=new THREE.Group();scene.add(W);          // everything fixed to the room lives in W
+const amb=new THREE.HemisphereLight(0xfff1e0,0x5a3a4a,1.4);scene.add(amb);
+const sun=new THREE.DirectionalLight(0xffe8cc,1.2);sun.position.set(1,3,2);scene.add(sun);
+{ // small studio environment so the brass reflects something
+  const s=new THREE.Scene(),b=(c,i,x,y,z,w,h,d)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshBasicMaterial({color:new THREE.Color(c).multiplyScalar(i)}));m.position.set(x,y,z);s.add(m)};
+  s.background=new THREE.Color(0x2a1822);b(0xffe0b0,9,0,4,0,3,.2,3);b(0xff9070,3,-4,1,0,.2,2,4);b(0x90d0d0,2.4,4,1,1,.2,2,3);b(0xffffff,3,0,1,4,2,1,.2);
+  const p=new THREE.PMREMGenerator(renderer);scene.environment=p.fromScene(s,.04).texture;scene.environmentIntensity=.7;p.dispose();
+}
+const lamp={pos:{value:V(0,-50,0)},on:{value:1}}, dark={value:0}, time={value:0};
+const brass=()=>new THREE.MeshStandardMaterial({color:0xc79245,metalness:.85,roughness:.34});
+const darkMetal=()=>new THREE.MeshStandardMaterial({color:0x3b2430,metalness:.55,roughness:.5});
+
+function resize(){if(renderer.xr.isPresenting)return;renderer.setSize(innerWidth,innerHeight,false);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix()}
+addEventListener('resize',resize);resize();
+
+/* ───────────── drawing on canvases ───────────── */
+function tex(w,h,draw){const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d');draw(g,w,h);const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;return t}
+function wrap(g,text,x,y,max,lh){for(const para of text.split('\n')){let line='';for(const word of para.split(' ')){const n=line?line+' '+word:word;if(g.measureText(n).width>max&&line){g.fillText(line,x,y);y+=lh;line=word}else line=n}g.fillText(line,x,y);y+=lh}return y}
+const GLYPHS={ // each drawn in a -50..50 box, stroke only
+  moon(g){g.arc(0,0,40,.35*Math.PI,1.65*Math.PI);g.quadraticCurveTo(-22,0,18,36)},
+  eye(g){g.moveTo(-46,0);g.quadraticCurveTo(0,-46,46,0);g.quadraticCurveTo(0,46,-46,0);g.moveTo(14,0);g.arc(0,0,14,0,TAU)},
+  key(g){g.arc(0,-24,19,.5*Math.PI,2.5*Math.PI);g.lineTo(0,44);g.moveTo(0,40);g.lineTo(20,40);g.moveTo(0,22);g.lineTo(15,22)},
+  glass(g){g.moveTo(-30,-42);g.lineTo(30,-42);g.lineTo(-30,42);g.lineTo(30,42);g.closePath()},
+  candle(g){g.rect(-13,-6,26,48);g.moveTo(0,-6);g.lineTo(0,-14);g.moveTo(0,-14);g.quadraticCurveTo(-18,-26,0,-48);g.quadraticCurveTo(18,-26,0,-14)},
+  star(g){for(let i=0;i<=5;i++){const a=-Math.PI/2+i*TAU*2/5;g[i?'lineTo':'moveTo'](44*Math.cos(a),44*Math.sin(a))}}
+};
+const GN=Object.keys(GLYPHS);
+function glyph(g,name,x,y,size,color,lw=7){g.save();g.translate(x,y);g.scale(size/100,size/100);g.beginPath();GLYPHS[name](g);g.strokeStyle=color;g.lineWidth=lw;g.lineJoin=g.lineCap='round';g.stroke();g.restore()}
+const MOTHS=[{name:'amber round-winged',c:'#ffc14d'},{name:'teal sharp-winged',c:'#5fe0d2'},{name:'rose long-tailed',c:'#ff8fb0'}];
+function moth(g,k,x,y,s,rot=0){ // three species: different colour AND shape
+  g.save();g.translate(x,y);g.rotate(rot);g.scale(s/100,s/100);g.fillStyle=MOTHS[k].c;g.strokeStyle=INK;g.lineWidth=4;
+  for(const m of[1,-1]){g.save();g.scale(m,1);g.beginPath();
+    if(k===0){g.ellipse(24,-12,24,21,-.3,0,TAU);g.moveTo(34,20);g.arc(18,20,16,0,TAU)}
+    if(k===1){g.moveTo(3,-8);g.lineTo(50,-38);g.lineTo(38,4);g.lineTo(3,6);g.moveTo(3,4);g.lineTo(34,14);g.lineTo(14,34);g.closePath()}
+    if(k===2){g.moveTo(3,-8);g.quadraticCurveTo(30,-44,48,-20);g.quadraticCurveTo(38,6,18,6);g.quadraticCurveTo(26,24,30,50);g.quadraticCurveTo(10,36,3,8);g.closePath()}
+    g.fill();g.beginPath();g.arc(27,-13,6,0,TAU);g.fillStyle=INK;g.fill();g.fillStyle=MOTHS[k].c;g.restore()}
+  g.beginPath();g.ellipse(0,2,5,20,0,0,TAU);g.fillStyle=PAPER;g.fill();
+  g.beginPath();g.moveTo(0,-16);g.lineTo(-10,-32);g.moveTo(0,-16);g.lineTo(10,-32);g.strokeStyle=PAPER;g.lineWidth=3;g.stroke();g.restore()}
+const plane=(w,h,map,o={})=>new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({map,transparent:true,...o}));
+
+/* ───────────── sound (all synthesised) ───────────── */
+let AC=null,master;
+function audioOn(){try{if(!AC){AC=new (window.AudioContext||window.webkitAudioContext)();master=AC.createGain();master.gain.value=.55;master.connect(AC.destination)}AC.resume()}catch{AC=null}}
+function tone(f,dur,{type='sine',vol=.25,at=null,delay=0,to=f}={}){if(!AC)return;try{const t=AC.currentTime+delay,o=AC.createOscillator(),g=AC.createGain();o.type=type;o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(Math.max(20,to),t+dur);g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(vol,t+.012);g.gain.exponentialRampToValueAtTime(.0001,t+dur);o.connect(g);
+  if(at){const p=AC.createPanner();p.panningModel='HRTF';p.refDistance=.8;p.rolloffFactor=.8;const w=W.localToWorld(at.clone());p.positionX.value=w.x;p.positionY.value=w.y;p.positionZ.value=w.z;g.connect(p);p.connect(master)}else g.connect(master);o.start(t);o.stop(t+dur+.05)}catch{}}
+const snd={tick:at=>tone(1500,.04,{type:'square',vol:.05,at}),press:at=>tone(420,.1,{type:'triangle',vol:.25,at,to:260}),
+  chime:(at,base=880)=>{tone(base,1.1,{vol:.2,at});tone(base*1.5,1.3,{vol:.1,at,delay:.07})},
+  clunk:at=>{tone(110,.3,{type:'square',vol:.25,at,to:50});tone(700,.08,{type:'square',vol:.08,at})},
+  no:at=>{tone(180,.18,{type:'sawtooth',vol:.12,at});tone(140,.25,{type:'sawtooth',vol:.12,at,delay:.16})},
+  good:at=>[523,659,784,1047].forEach((f,i)=>tone(f,.9,{vol:.17,at,delay:i*.1})),
+  win:()=>[262,330,392,523,659,784,1047].forEach((f,i)=>tone(f,2.6,{vol:.13,delay:i*.16,type:'triangle'}))};
+function listen(head){if(!AC)return;const l=AC.listener,f=V(0,0,-1).applyQuaternion(head.quaternion),u=UP.clone().applyQuaternion(head.quaternion);if(l.positionX){[l.positionX.value,l.positionY.value,l.positionZ.value]=head.position.toArray();[l.forwardX.value,l.forwardY.value,l.forwardZ.value]=f.toArray();[l.upX.value,l.upY.value,l.upZ.value]=u.toArray()}else if(l.setPosition){l.setPosition(...head.position.toArray());l.setOrientation(...f.toArray(),...u.toArray())}}
+
+/* ───────────── tweens ───────────── */
+let tweens=[];
+const ease=t=>t*t*(3-2*t);
+const tween=(dur,fn,done,delay=0)=>tweens.push({t:-delay,dur,fn,done});
+function runTweens(dt){const now=tweens;tweens=[];const keep=[];for(const w of now){w.t+=dt;if(w.t<0){keep.push(w);continue}const k=Math.min(1,w.t/w.dur);w.fn?.(ease(k));if(k<1)keep.push(w);else w.done?.()}tweens=keep.concat(tweens)}
+
+/* ═════════════ THE ROOM ═════════════
+   A room, wherever it came from, is:
+   walls [{o,r,n,w,h,blocked[]}]  o = middle of the wall at floor level, r = right, n = into the room
+   poly  floor outline [{x,z}],  floorY, ceilY
+   furn  [{c,s,yaw,label}] upright boxes,  occ = the parts of them that really block sight
+   door  {wall,u,w,h} or null,  kind 'scan' | 'outline' | 'pretend'                       */
+const inPoly=(x,z,P)=>{let c=false;for(let i=0,j=P.length-1;i<P.length;j=i++){const a=P[i],b=P[j];if((a.z>z)!==(b.z>z)&&x<(b.x-a.x)*(z-a.z)/(b.z-a.z)+a.x)c=!c}return c};
+const edgeDist=(x,z,P)=>{let m=1e9;for(let i=0,j=P.length-1;i<P.length;j=i++){const a=P[j],b=P[i],dx=b.x-a.x,dz=b.z-a.z,t=clamp(((x-a.x)*dx+(z-a.z)*dz)/((dx*dx+dz*dz)||1),0,1);m=Math.min(m,Math.hypot(x-a.x-t*dx,z-a.z-t*dz))}return m};
+const areaOf=P=>{let a=0;for(let i=0,j=P.length-1;i<P.length;j=i++)a+=P[j].x*P[i].z-P[i].x*P[j].z;return Math.abs(a/2)};
+const toBox=(p,b)=>{const x=p.x-b.c.x,z=p.z-b.c.z,c=Math.cos(b.yaw),s=Math.sin(b.yaw);return V(x*c-z*s,p.y-b.c.y,x*s+z*c)};
+const fromBox=(l,b)=>{const c=Math.cos(b.yaw),s=Math.sin(b.yaw);return V(b.c.x+l.x*c+l.z*s,b.c.y+l.y,b.c.z-l.x*s+l.z*c)};
+const inBox=(p,b,m=0)=>{const l=toBox(p,b);return Math.abs(l.x)<b.s.x/2+m&&Math.abs(l.y)<b.s.y/2+m&&Math.abs(l.z)<b.s.z/2+m};
+function rayBox(o,d,b){const l=toBox(o,b),e=toBox(o.clone().add(d),b).sub(l);let a=0,z=1e9;for(const k of['x','y','z']){const h=b.s[k]/2;if(Math.abs(e[k])<1e-7){if(Math.abs(l[k])>h)return null;continue}let p=(-h-l[k])/e[k],q=(h-l[k])/e[k];if(p>q)[p,q]=[q,p];a=Math.max(a,p);z=Math.min(z,q)}return a<=z?a:null}
+const rayWalls=(R,o,d)=>{let best=1e9;for(const w of R.walls){const dn=d.dot(w.n);if(dn>-1e-4)continue;const t=w.o.clone().sub(o).dot(w.n)/dn;if(t<0||t>best)continue;const p=o.clone().addScaledVector(d,t).sub(w.o);if(Math.abs(p.dot(w.r))<=w.w/2+.02&&p.y>-.05&&p.y<w.h+.05)best=t}return best};
+const wallPoint=(w,u,v,out=.02)=>w.o.clone().addScaledVector(w.r,u).addScaledVector(UP,v).addScaledVector(w.n,out);
+const wallYaw=w=>Math.atan2(w.n.x,w.n.z);
+
+function mkWall(mid,n,w,h){n=n.clone().setY(0).normalize();return{o:mid,n,r:UP.clone().cross(n).normalize(),w,h,blocked:[]}}
+function finishRoom(R){
+  R.center=V(0,R.floorY,0);{let sx=0,sz=0;for(const p of R.poly){sx+=p.x;sz+=p.z}R.center.x=sx/R.poly.length;R.center.z=sz/R.poly.length}
+  R.occ=[];
+  for(const f of R.furn){ // the parts of a furniture box that really block sight
+    const top=f.c.y+f.s.y/2,bot=f.c.y-f.s.y/2;
+    if(/table|desk/.test(f.label))R.occ.push({...f,c:f.c.clone().setY(top-.05),s:f.s.clone().setY(.1)});
+    else if(/couch|sofa|bed|chair/.test(f.label)&&R.kind==='scan'){const h=Math.min(f.s.y,.5);R.occ.push({...f,c:f.c.clone().setY(bot+h/2),s:f.s.clone().setY(h)})}
+    else R.occ.push(f);
+    for(const w of R.walls){ // furniture standing against a wall covers part of it
+      let u0=1e9,u1=-1e9,near=1e9;for(const x of[-1,1])for(const z of[-1,1]){const p=fromBox(V(x*f.s.x/2,0,z*f.s.z/2),f).sub(w.o);const u=p.dot(w.r);u0=Math.min(u0,u);u1=Math.max(u1,u);near=Math.min(near,p.dot(w.n))}
+      if(near<.7&&near>-.6)w.blocked.push({u0,u1,v0:0,v1:top-R.floorY+.05,cost:5})}
+  }
+  // where the detailed scan bulges out of a wall (shelves, curtains, clutter), note it so clues are not put there
+  for(const w of R.walls){w.lumps=new Map();for(const b of R.bulk)for(const p of b.pts){const l=p.clone().sub(w.o),d=l.dot(w.n);if(d<.05||d>.7||l.y<.1||l.y>w.h-.1)continue;const u=l.dot(w.r);if(Math.abs(u)<w.w/2){const k=Math.round(u*8)+','+Math.round(l.y*8);w.lumps.set(k,(w.lumps.get(k)||0)+1)}}}
+  return R}
+
+/* Read the headset's own room scan. Stays in memory, never stored or sent. */
+function readScan(frame,ref,head){
+  let P=null,M=null;try{P=frame.detectedPlanes}catch{}P=P||frame.session.detectedPlanes;try{M=frame.detectedMeshes}catch{}
+  if(!P||!P.size)return null;
+  const Winv=W.matrixWorld.clone().invert(),planes=[],mat=pose=>new THREE.Matrix4().fromArray(pose.transform.matrix).premultiply(Winv);
+  for(const p of P){const pose=frame.getPose(p.planeSpace,ref);if(!pose||p.polygon.length<3)continue;const m=mat(pose);
+    const pts=[...p.polygon].map(q=>V(q.x,q.y,q.z).applyMatrix4(m)),n=V().setFromMatrixColumn(m,1).normalize();
+    planes.push({pts,n,label:String(p.semanticLabel||'').toLowerCase().replace(/_/g,' '),flat:Math.abs(n.y)>.7})}
+  const meanY=p=>p.pts.reduce((s,q)=>s+q.y,0)/p.pts.length,ar=p=>areaOf(p.pts);
+  let floors=planes.filter(p=>p.flat&&/floor/.test(p.label));
+  if(!floors.length)floors=planes.filter(p=>p.flat&&!p.label&&ar(p)>2).sort((a,b)=>meanY(a)-meanY(b)).slice(0,1);
+  if(!floors.length)return null;
+  const floor=floors.find(p=>inPoly(head.x,head.z,p.pts))||floors.sort((a,b)=>ar(b)-ar(a))[0];
+  const poly=floor.pts.map(p=>({x:p.x,z:p.z})),floorY=meanY(floor);
+  const mine=p=>{const x=p.pts.reduce((s,q)=>s+q.x,0)/p.pts.length,z=p.pts.reduce((s,q)=>s+q.z,0)/p.pts.length;return inPoly(x,z,poly)||edgeDist(x,z,poly)<.5};
+  const ceil=planes.filter(p=>p.flat&&mine(p)&&(/ceiling/.test(p.label)||(!p.label&&meanY(p)-floorY>1.9))).sort((a,b)=>ar(b)-ar(a))[0];
+  const ceilY=ceil?meanY(ceil):floorY+2.5;
+  const span=(p,o,r)=>{let u0=1e9,u1=-1e9,v0=1e9,v1=-1e9;for(const q of p.pts){const u=q.clone().sub(o).dot(r);u0=Math.min(u0,u);u1=Math.max(u1,u);v0=Math.min(v0,q.y-floorY);v1=Math.max(v1,q.y-floorY)}return{u0,u1,v0,v1}};
+  const walls=[];let cx=0,cz=0;for(const p of poly){cx+=p.x/poly.length;cz+=p.z/poly.length}
+  for(const p of planes){if(p.flat||!mine(p))continue;const isWall=/wall/.test(p.label)&&!/art|opening/.test(p.label);const b=new THREE.Box3().setFromPoints(p.pts);
+    if(!isWall&&!(p.label===''&&b.max.y-b.min.y>1.6))continue;
+    const c=p.pts.reduce((s,q)=>s.add(q),V()).multiplyScalar(1/p.pts.length),n=p.n.clone().setY(0).normalize();
+    // face whichever side has floor in front of it
+    const a=inPoly(c.x+n.x*.3,c.z+n.z*.3,poly),d=inPoly(c.x-n.x*.3,c.z-n.z*.3,poly);
+    if(a===d?n.x*(cx-c.x)+n.z*(cz-c.z)<0:d)n.negate();
+    const w=mkWall(c.clone().setY(floorY),n,1,1),s=span(p,w.o,w.r);w.w=s.u1-s.u0;w.o.addScaledVector(w.r,(s.u0+s.u1)/2);w.h=s.v1;if(w.w>.5&&w.h>1.2)walls.push(w)}
+  if(walls.length<3)return null;
+  let door=null;
+  for(const p of planes){if(p.flat||!/door|window|art|screen|opening/.test(p.label)||!mine(p))continue;
+    const c=p.pts.reduce((s,q)=>s.add(q),V()).multiplyScalar(1/p.pts.length);let best=null,bd=.4;
+    for(const w of walls){const l=c.clone().sub(w.o),d=Math.abs(l.dot(w.n));if(d<bd&&Math.abs(l.dot(w.r))<w.w/2+.1){bd=d;best=w}}
+    if(!best)continue;const s=span(p,best.o,best.r);best.blocked.push({...s,cost:/door/.test(p.label)?6:8});
+    if(/door/.test(p.label)&&!door&&s.v1-s.v0>1.5)door={wall:best,u:(s.u0+s.u1)/2,w:clamp(s.u1-s.u0,.7,1.3),h:clamp(s.v1,1.8,2.3)}}
+  const furn=[],bulk=[];
+  const addBox=(pts,yaw,label)=>{const b={c:V(),s:V(),yaw,label},c=Math.cos(yaw),s=Math.sin(yaw);let a=V(1e9,1e9,1e9),z=V(-1e9,-1e9,-1e9);
+    for(const p of pts){const l=V(p.x*c-p.z*s,p.y,p.x*s+p.z*c);a.min(l);z.max(l)}
+    a.y=Math.max(a.y,floorY);b.s.subVectors(z,a);const m=a.clone().add(z).multiplyScalar(.5);b.c.set(m.x*c+m.z*s,m.y,-m.x*s+m.z*c);
+    if(b.s.y>.25&&b.s.y<2.4&&b.s.x>.2&&b.s.z>.2&&b.s.x<4.5&&b.s.z<4.5&&a.y-floorY<.6&&inPoly(b.c.x,b.c.z,poly))furn.push(b)};
+  const flatYaw=m=>{let best=null,by=2;for(let i=0;i<3;i++){const a=V().setFromMatrixColumn(m,i);if(Math.abs(a.y)<by){by=Math.abs(a.y);best=a}}return Math.atan2(-best.z,best.x)};
+  if(M)for(const q of M){const pose=frame.getPose(q.meshSpace,ref);if(!pose||!q.vertices?.length)continue;const m=mat(pose),label=String(q.semanticLabel||'').toLowerCase().replace(/_/g,' '),pts=[];
+    for(let i=0;i<q.vertices.length;i+=3)pts.push(V(q.vertices[i],q.vertices[i+1],q.vertices[i+2]).applyMatrix4(m));
+    if(!label||/global/.test(label))bulk.push({pts,idx:q.indices});
+    else if(!/wall|floor|ceiling|door|window|art|opening/.test(label))addBox(pts,flatYaw(m),label)}
+  if(!furn.length)for(const p of planes)if(p.flat&&p.label&&!/floor|ceiling/.test(p.label)){const e=p.pts[1].clone().sub(p.pts[0]);addBox([...p.pts,...p.pts.map(q=>q.clone().setY(floorY))],Math.atan2(-e.z,e.x),p.label)}
+  return finishRoom({kind:'scan',walls,poly,floorY,ceilY,furn,door,bulk})}
+
+function boxRoom(cx,cz,w,d,h,yaw,kind,furn,door,floorY=0){
+  const c=Math.cos(yaw),s=Math.sin(yaw),at=(x,z,y=0)=>V(cx+x*c+z*s,floorY+y,cz-x*s+z*c),dir=(x,z)=>V(x*c+z*s,0,-x*s+z*c);
+  const walls=[mkWall(at(0,-d/2),dir(0,1),w,h),mkWall(at(w/2,0),dir(-1,0),d,h),mkWall(at(0,d/2),dir(0,-1),w,h),mkWall(at(-w/2,0),dir(1,0),d,h)];
+  const poly=[[-w/2,-d/2],[w/2,-d/2],[w/2,d/2],[-w/2,d/2]].map(([x,z])=>{const p=at(x,z);return{x:p.x,z:p.z}});
+  const R={kind,walls,poly,floorY,ceilY:floorY+h,bulk:[],furn:furn.map(f=>({c:at(f.x,f.z,f.y??f.h/2),s:V(f.w,f.h,f.d),yaw:yaw+(f.yaw||0),label:f.label})),door:door?{wall:walls[door.i],u:door.u,w:.9,h:2.05}:null};
+  if(R.door)R.door.wall.blocked.push({u0:door.u-.45,u1:door.u+.45,v0:0,v1:2.05,cost:6});
+  return finishRoom(R)}
+const pretendRoom=()=>{const R=boxRoom(0,0,5,4.4,2.6,0,'pretend',[{x:-.9,z:.95,w:1.9,h:.8,d:.85,label:'couch'},{x:1.35,z:-.25,w:.8,h:.55,d:1.1,label:'table'},{x:-2.2,z:-1.0,w:.55,h:1.25,d:1.0,label:'storage'}],{i:0,u:.9});
+  R.window={wall:R.walls[1],u:.2,w:1.2,h:1.0,v:1.55};R.walls[1].blocked.push({u0:-.5,u1:.9,v0:1,v1:2.1,cost:8});return R};
+function outlineRoom(head,yaw,bounds){ // no scan: a simple rectangle around the player, sized to the safe area if known
+  let w=3,d=3,cx=head.x,cz=head.z;
+  if(bounds&&bounds.length>3){const P=bounds;let sx=0,sz=0;for(const p of P){sx+=p.x/P.length;sz+=p.z/P.length}
+    const c=Math.cos(yaw),s=Math.sin(yaw),fits=(a,b)=>[[-1,-1],[1,-1],[1,1],[-1,1],[0,1],[1,0],[0,-1],[-1,0]].every(([x,z])=>inPoly(sx+x*a/2*c+z*b/2*s,sz-x*a/2*s+z*b/2*c,P));
+    if(inPoly(sx,sz,P)&&fits(1.8,1.8)){w=d=1.8;while(w<4.4&&fits(w+.1,d))w+=.1;while(d<4.4&&fits(w,d+.1))d+=.1;cx=sx;cz=sz}}
+  const f=[{x:-w*.27,z:d*.22,w:.8,h:1.05,d:.12,yaw:.35,label:'left paper screen'},{x:w*.27,z:d*.2,w:.8,h:1.05,d:.12,yaw:-.35,label:'right paper screen'}];
+  return boxRoom(cx,cz,w,d,2.4,yaw,'outline',f,{i:0,u:0})}
+
+/* ── Finding places ── */
+let used=[];
+function wallSpot(w,h,{v=1.4,vmin=.75,vmax=1.95,tag=''}={}){
+  let best=null;const R=G.room;
+  for(const pass of[0,1]){for(const wall of R.walls){const half=wall.w/2-w/2-.06;if(half<0&&!pass)continue;
+    for(let u=-Math.max(0,half);u<=Math.max(0,half)+.001;u+=.1)for(let y=vmin;y<=vmax;y+=.12){if(y+h/2>wall.h-.03&&!pass)continue;
+      let cost=Math.abs(y-v)*1.4+rnd(.5);
+      for(const b of wall.blocked){const ou=Math.min(b.u1,u+w/2)-Math.max(b.u0,u-w/2),ov=Math.min(b.v1,y+h/2)-Math.max(b.v0,y-h/2);if(ou>0&&ov>0)cost+=b.cost*(.4+ou*ov/(w*h))}
+      if(wall.lumps?.size){let n=0,t=0;for(let a=Math.round((u-w/2)*8);a<=Math.round((u+w/2)*8);a++)for(let b=Math.round((y-h/2)*8);b<=Math.round((y+h/2)*8);b++){t++;if(wall.lumps.has(a+','+b))n++}cost+=6*n/t}
+      const p=wallPoint(wall,u,y);
+      for(const s of used){if(s.wall===wall){const ou=(s.w+w)/2+.06-Math.abs(s.u-u),ov=(s.h+h)/2+.05-Math.abs(s.v-y);if(ou>0&&ov>0)cost+=40+60*ou*ov;cost+=.35;if(tag&&s.tag===tag)cost+=1.6}
+        else if(s.p.distanceTo(p)<.35)cost+=3}
+      if(!inPoly(p.x+wall.n.x*.3,p.z+wall.n.z*.3,R.poly))cost+=12;
+      if(!best||cost<best.cost)best={wall,u,v:y,w,h,cost,p,tag}}}
+    if(best)break}
+  used.push(best);return best}
+const NAMES={storage:'cabinet',other:'biggest thing in the room',sofa:'couch',screen:'screen'};
+const plural=n=>({shelf:'shelves',couch:'couches'}[n]||(/s$/.test(n)?n:n+'s'));
+const nameOf=f=>NAMES[f.label]||f.label||'furniture';
+function hidingSpots(n){ // low places beside, behind or under furniture that a person can still reach
+  const R=G.room,eye=R.center.clone().setY(R.floorY+1.6),C=[];
+  const the=f=>{const n=nameOf(f);return R.furn.filter(o=>nameOf(o)===n).length>1?'one of the '+plural(n):'the '+n};
+  const clear=p=>inPoly(p.x,p.z,R.poly)&&edgeDist(p.x,p.z,R.poly)>.07&&!R.furn.some(f=>inBox(p,f,.05));
+  const stand=p=>{for(let a=0;a<TAU;a+=TAU/12){const x=p.x+.5*Math.cos(a),z=p.z+.5*Math.sin(a);if(inPoly(x,z,R.poly)&&edgeDist(x,z,R.poly)>.15&&!R.furn.some(f=>inBox(V(x,f.c.y,z),f,.12)))return true}return false};
+  for(const f of R.furn){const y=clamp(f.s.y*.45,.22,.6);
+    for(const [x,z] of[[1,0],[-1,0],[0,1],[0,-1]])for(const t of[-.3,0,.3]){const l=V(x?x*(f.s.x/2+.15):t*f.s.x,0,z?z*(f.s.z/2+.15):t*f.s.z),p=fromBox(l,f).setY(R.floorY+y);if(!clear(p)||!stand(p))continue;
+      const d=p.clone().sub(eye),L=d.length(),t0=rayBox(eye,d.normalize(),f),hid=t0!==null&&t0<L&&!/table|desk/.test(f.label);C.push({p,score:(hid?3:/table|desk/.test(f.label)?1:0)+rnd(1),text:(hid?'behind ':'beside ')+the(f),f})}
+    if(/table|desk/.test(f.label)&&f.s.y>.45){const p=f.c.clone().setY(R.floorY+Math.min(.3,f.s.y*.45));if(inPoly(p.x,p.z,R.poly))C.push({p,score:2.5+rnd(1),text:'under '+the(f),f})}}
+  const P=R.poly;for(let i=0;i<P.length;i++){const a=P[i],d=V(R.center.x-a.x,0,R.center.z-a.z).normalize(),p=V(a.x+d.x*.32,R.floorY+.3,a.z+d.z*.32);if(clear(p))C.push({p,score:.4+rnd(.8),text:'low in a corner of the room'})}
+  for(const w of R.walls){const p=wallPoint(w,rnd(-.3,.3)*w.w,.3,.2);if(clear(p))C.push({p,score:rnd(.4),text:'low along a wall'})}
+  C.sort((a,b)=>b.score-a.score);const out=[];
+  for(const min of[1.1,.6,.25,0]){for(const c of C){if(out.length>=n)break;if(out.includes(c)||out.some(o=>o.p.distanceTo(c.p)<min||(min>.6&&o.f&&o.f===c.f)))continue;out.push(c)}if(out.length>=n)break}
+  while(out.length<n)out.push({p:R.center.clone().add(V(rnd(-.5,.5),.9,rnd(-.5,.5))),text:'near the middle of the room'});
+  return out}
+
+/* ── Room surfaces in the headset: they darken the real room, let the lantern light it, and hide things behind real furniture ── */
+const darkVert=`varying vec3 p;void main(){vec4 w=modelMatrix*vec4(position,1.);p=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`;
+const darkMat=(o={})=>new THREE.ShaderMaterial({uniforms:{uL:lamp.pos,uOn:lamp.on,uD:dark},vertexShader:darkVert,
+  fragmentShader:`varying vec3 p;uniform vec3 uL;uniform float uOn,uD;void main(){float g=uOn*smoothstep(1.7,.15,distance(p,uL))*min(1.,uD*3.);float a=uD*(1.-g);gl_FragColor=vec4(vec3(.05,.02,.06)*a+vec3(1.,.66,.36)*g*.13,a+g*.05);}`,
+  blending:THREE.NoBlending,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:4,...o});
+function buildSurfaces(R){
+  const g=new THREE.Group(),m=darkMat(),add=(geo,mat=m)=>{const x=new THREE.Mesh(geo,mat);x.renderOrder=-10;g.add(x);return x};
+  const sky=add(new THREE.SphereGeometry(25,16,12),darkMat({depthWrite:false,depthTest:false,polygonOffset:false}));sky.renderOrder=-20;sky.frustumCulled=false;
+  if(R.kind==='scan'){
+    for(const w of R.walls){const x=add(new THREE.PlaneGeometry(w.w,w.h));x.position.copy(wallPoint(w,0,w.h/2,0));x.rotation.y=wallYaw(w)}
+    const sh=new THREE.Shape(R.poly.map(p=>new THREE.Vector2(p.x,-p.z)));
+    for(const y of[R.floorY,R.ceilY]){const x=add(new THREE.ShapeGeometry(sh));x.rotation.x=-Math.PI/2;x.position.y=y}
+    let tris=0;
+    for(const b of R.bulk){ // detailed scan mesh: keep only what stands away from walls, floor and ceiling
+      const keep=b.pts.map(p=>p.y>R.floorY+.07&&p.y<R.ceilY-.15&&inPoly(p.x,p.z,R.poly)&&edgeDist(p.x,p.z,R.poly)>.2),idx=[];
+      for(let i=0;i<b.idx.length;i+=3)if(keep[b.idx[i]]&&keep[b.idx[i+1]]&&keep[b.idx[i+2]])idx.push(b.idx[i],b.idx[i+1],b.idx[i+2]);
+      if(!idx.length)continue;tris+=idx.length/3;const geo=new THREE.BufferGeometry().setFromPoints(b.pts);geo.setIndex(idx);add(geo)}
+    if(tris<200)for(const f of R.occ){const x=add(new THREE.BoxGeometry(f.s.x,f.s.y,f.s.z));x.position.copy(f.c);x.rotation.y=f.yaw}
+    R.bulk=[]}
+  return g}
+function buildOutline(R){ // drawn walls and folding screens, used when there is no scan
+  const g=new THREE.Group();
+  const t=tex(256,256,(c)=>{c.strokeStyle='#f3e6cf';c.lineWidth=2;c.globalAlpha=.5;c.strokeRect(0,0,256,256);c.globalAlpha=.16;c.fillStyle='#8a4a60';c.fillRect(0,0,256,256);c.globalAlpha=.3;c.beginPath();for(let i=32;i<256;i+=64){c.moveTo(i,0);c.lineTo(i,256)}c.stroke()});
+  for(const w of R.walls){const x=plane(w.w,w.h,t,{depthWrite:false});x.position.copy(wallPoint(w,0,w.h/2,0));x.rotation.y=wallYaw(w);x.renderOrder=-5;g.add(x)}
+  const pt=tex(256,320,(c)=>{c.fillStyle='#b9687e';c.fillRect(0,0,256,320);c.strokeStyle=PAPER;c.lineWidth=10;c.strokeRect(5,5,246,310);c.beginPath();c.moveTo(128,0);c.lineTo(128,320);c.stroke();moth(c,2,64,150,90);moth(c,0,192,150,90)});
+  for(const f of R.furn){const x=new THREE.Mesh(new THREE.BoxGeometry(f.s.x,f.s.y,f.s.z),new THREE.MeshStandardMaterial({map:pt,roughness:.9}));x.position.copy(f.c);x.rotation.y=f.yaw;g.add(x)}
+  return g}
+function buildPretend(R){ // the preview's stand-in living room
+  const g=new THREE.Group(),M=(c,o={})=>new THREE.MeshStandardMaterial({color:c,roughness:.92,...o});
+  const box=(w,h,d,x,y,z,m)=>{const b=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);b.position.set(x,y,z);g.add(b);return b};
+  const paper=tex(256,256,(c)=>{c.fillStyle='#8c4860';c.fillRect(0,0,256,256);c.fillStyle='#7c3d54';c.fillRect(0,0,128,256);c.strokeStyle='#b06a80';c.lineWidth=3;for(const[x,y]of[[64,64],[192,192]]){c.beginPath();c.ellipse(x,y-20,9,20,0,0,TAU);c.ellipse(x-20,y+8,9,20,1.1,0,TAU);c.stroke();c.beginPath();c.ellipse(x+20,y+8,9,20,-1.1,0,TAU);c.stroke();c.beginPath();c.moveTo(x,y);c.lineTo(x,y+48);c.stroke()}});paper.wrapS=paper.wrapT=THREE.RepeatWrapping;
+  const wood=tex(512,512,(c)=>{for(let i=0;i<8;i++){c.fillStyle=['#8a5b3c','#946444','#7f5235','#8f5f40'][i%4];c.fillRect(0,i*64,512,64);c.fillStyle='#5f3a26';c.fillRect(0,i*64,512,3);c.fillRect((i*197)%512,i*64,3,64)}});wood.wrapS=wood.wrapT=THREE.RepeatWrapping;wood.repeat.set(2,2);
+  for(const w of R.walls){const t=paper.clone();t.repeat.set(w.w/.6,w.h/.6);const x=new THREE.Mesh(new THREE.PlaneGeometry(w.w,w.h),M(0xffffff,{map:t}));x.position.copy(wallPoint(w,0,w.h/2,0));x.rotation.y=wallYaw(w);g.add(x);
+    const s=new THREE.Mesh(new THREE.BoxGeometry(w.w,.14,.03),M(0xe9d5bd));s.position.copy(wallPoint(w,0,.07,.0));s.rotation.y=wallYaw(w);g.add(s)}
+  const fl=new THREE.Mesh(new THREE.PlaneGeometry(5,4.4),M(0xffffff,{map:wood}));fl.rotation.x=-Math.PI/2;g.add(fl);
+  const rug=new THREE.Mesh(new THREE.CircleGeometry(1,48),M(0xd98a6a));rug.rotation.x=-Math.PI/2;rug.position.set(-.3,.006,-.5);g.add(rug);const rug2=new THREE.Mesh(new THREE.RingGeometry(.78,.86,48),M(0xf3e6cf));rug2.rotation.x=-Math.PI/2;rug2.position.set(-.3,.01,-.5);g.add(rug2);
+  const ce=new THREE.Mesh(new THREE.PlaneGeometry(5,4.4),M(0xd9c3b0));ce.rotation.x=Math.PI/2;ce.position.y=2.6;g.add(ce);
+  const co=M(0x2a7776),cu=M(0x37918c);{const[a,b]=[-.9,.95]; // couch faces the door wall
+    box(1.9,.3,.85,a,.2,b,co);box(1.9,.5,.2,a,.55,b+.32,co);box(.2,.45,.85,a-.85,.37,b,co);box(.2,.45,.85,a+.85,.37,b,co);box(.72,.14,.6,a-.37,.41,b-.1,cu);box(.72,.14,.6,a+.37,.41,b-.1,cu)}
+  const wd=M(0x6d4027);box(.8,.05,1.1,1.35,.525,-.25,wd);for(const x of[-1,1])for(const z of[-1,1])box(.05,.5,.05,1.35+x*.35,.25,-.25+z*.5,wd);
+  box(.55,1.25,1,-2.2,.625,-1,wd);for(const y of[.35,.85])box(.02,.4,.88,-1.92,y,-1,M(0x82502f));
+  {const w=R.window,p=wallPoint(w.wall,w.u,w.v,.01),t=tex(256,220,(c)=>{const q=c.createLinearGradient(0,0,0,220);q.addColorStop(0,'#5a4a7a');q.addColorStop(1,'#e08a72');c.fillStyle=q;c.fillRect(0,0,256,220);c.fillStyle=PAPER;c.beginPath();c.arc(190,55,16,0,TAU);c.fill();c.fillRect(123,0,10,220);c.fillRect(0,105,256,10);c.lineWidth=18;c.strokeStyle=PAPER;c.strokeRect(0,0,256,220)});const x=plane(w.w,w.h,t);x.position.copy(p);x.rotation.y=wallYaw(w.wall);g.add(x)}
+  {const d=R.door,x=new THREE.Mesh(new THREE.BoxGeometry(d.w,d.h,.03),M(0xe9d5bd));x.position.copy(wallPoint(d.wall,d.u,d.h/2,-.003));x.rotation.y=wallYaw(d.wall);g.add(x)}
+  return g}
+
+/* ═════════════ THE GAME ═════════════ */
+const G={mode:'attract',room:null,phase:'idle',time:0,hints:0};
+let presses=[],grabs=[],inks=[];
+const front=(o,spot,out=.02)=>{o.position.copy(wallPoint(spot.wall,spot.u,spot.v,out));o.rotation.y=wallYaw(spot.wall)};
+function addPress(node,w,h,fn,{range=6,when=()=>true,vis=node}={}){const b={kind:'press',node,w,h,fn,range,when,vis,cool:0,inside:{}};presses.push(b);return b}
+
+const inkVert=`varying vec2 vUv;varying vec3 p;void main(){vUv=uv;vec4 w=modelMatrix*vec4(position,1.);p=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`;
+function makeInk(spot,map,data){ // drawn in ink that only the lantern wakes
+  const m=new THREE.Mesh(new THREE.PlaneGeometry(spot.w,spot.h),new THREE.ShaderMaterial({transparent:true,depthWrite:false,uniforms:{map:{value:map},uL:lamp.pos,uOn:lamp.on,uT:time,uKeep:{value:0}},vertexShader:inkVert,
+    fragmentShader:`varying vec2 vUv;varying vec3 p;uniform sampler2D map;uniform vec3 uL;uniform float uOn,uT,uKeep;void main(){vec4 t=texture2D(map,vUv);float k=uOn*smoothstep(1.15,.5,distance(p,uL))*(.93+.07*sin(uT*5.+p.x*9.+p.y*7.));gl_FragColor=vec4(t.rgb,t.a*max(k,uKeep));
+#include <colorspace_fragment>
+}`}));
+  front(m,spot,.025);W.add(m);inks.push({m,spot,seen:0,...data})}
+
+function disposeTree(o){o.traverse(n=>{n.geometry?.dispose();for(const m of[].concat(n.material||[])){m.map?.dispose();m.uniforms?.map?.value?.dispose?.();m.dispose()}})}
+function clearWorld(){for(const c of [...W.children]){W.remove(c);disposeTree(c)}presses=[];grabs=[];inks=[];used=[];tweens=[];menu=null;toastCard=null;lamp.pos.value.set(0,-50,0);for(const p of pointers){p.held=null;p.sticky=false}}
+
+function setRoom(R){clearWorld();G.room=R;W.add(R.kind==='pretend'?buildPretend(R):buildSurfaces(R));if(R.kind==='outline')W.add(buildOutline(R))}
+
+function newGame(){ // puts every puzzle somewhere sensible in G.room
+  const R=G.room;Object.assign(G,{phase:'intro',time:0,hints:0,tier:0,idle:0,seenAll:false,entry:[],placed:0});
+  G.code=shuffle(GN).slice(0,4);                         // puzzle 1: four marks, in order of their dots
+  G.order=shuffle([0,1,2]);                              // puzzle 2: which moth is on piece I, II, III
+  const n=shuffle([3,4,5,6,7,8,9]);G.count=[n[0],n[1],n[2]]; // puzzle 3: how many of each moth
+  buildLock();buildNote();buildBox();buildMedal();
+  G.code.forEach((name,i)=>makeInk(wallSpot(.26,.34,{v:rnd(1.1,1.7),tag:'mark'}),tex(256,334,g=>{glyph(g,name,128,130,200,'#ffe9c2',8);g.fillStyle=CORAL;for(let k=0;k<=i;k++){g.beginPath();g.arc(128+(k-i/2)*38,290,13,0,TAU);g.fill()}}),{type:'mark',i,name}));
+  [0,1,2].forEach(k=>makeInk(wallSpot(.6,.48,{v:rnd(1.1,1.6),tag:'moths'}),tex(640,512,g=>{shuffle([0,1,2,3,4,5,6,7,8]).slice(0,G.count[k]).forEach(c=>moth(g,k,110+(c%3)*210+rnd(-22,22),90+Math.floor(c/3)*165+rnd(-14,14),128,rnd(-.6,.6)))}),{type:'moths',k}));
+  const spots=hidingSpots(4);G.lampSpot=spots[0];G.shardSpots=spots.slice(1);
+  buildLantern(spots[0]);buildNoteText();
+}
+
+/* The lock, on your real door if the scan has one */
+function buildLock(){
+  const R=G.room,d=R.door,spot=d?{wall:d.wall,u:d.u,w:d.w+.1,h:d.h,v:d.h/2,p:wallPoint(d.wall,d.u,1)}:null;
+  if(spot)used.push(spot);const s=spot||(()=>{const q=wallSpot(1,2,{v:1.02,vmin:1.02,vmax:1.03});return q})();
+  const w=d?d.w:.9,h=d?d.h:2,g=new THREE.Group();front(g,{...s,v:0},.02);W.add(g);
+  const mat=new THREE.MeshBasicMaterial({color:0xffb08a}),bar=(a,b,x,y)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(a,b,.012),mat);m.position.set(x,y,.004);g.add(m);return m};
+  const frame=[bar(.018,h,-w/2,h/2),bar(.018,h,w/2,h/2),bar(w+.018,.018,0,h)];
+  const L=new THREE.Group();L.position.set(0,1.2,.01);g.add(L);
+  const pl=new THREE.Mesh(new THREE.BoxGeometry(.6,.62,.03),darkMetal());pl.position.set(0,.03,.015);L.add(pl);
+  const rim=new THREE.Mesh(new THREE.TorusGeometry(.19,.014,12,48),brass());rim.position.z=.04;L.add(rim);
+  const dial=new THREE.Group();dial.position.z=.05;L.add(dial);
+  const disc=new THREE.Mesh(new THREE.CylinderGeometry(.18,.18,.03,48),brass());disc.rotation.x=Math.PI/2;dial.add(disc);
+  const face=plane(.36,.36,tex(512,512,c=>{c.translate(256,256);c.fillStyle=INK;c.beginPath();c.arc(0,0,240,0,TAU);c.fill();c.fillStyle=PAPER;c.textAlign='center';c.textBaseline='middle';c.font='62px '+SERIF;for(let k=0;k<12;k++){c.save();c.rotate(k*30*DEG);c.fillText(k,0,-196);c.fillRect(-2,-160,4,16);c.restore()}c.strokeStyle='#c79245';c.lineWidth=6;c.beginPath();c.arc(0,0,130,0,TAU);c.stroke()}));face.position.z=.016;dial.add(face);
+  const ptr=new THREE.Mesh(new THREE.ConeGeometry(.016,.035,3),new THREE.MeshBasicMaterial({color:CORAL}));ptr.position.set(0,.215,.06);ptr.rotation.z=Math.PI;L.add(ptr);
+  const boss=new THREE.Group();boss.position.z=.085;L.add(boss);const bc=new THREE.Mesh(new THREE.CylinderGeometry(.052,.058,.035,32),new THREE.MeshStandardMaterial({color:CORAL,roughness:.5}));bc.rotation.x=Math.PI/2;boss.add(bc);
+  const bl=plane(.09,.045,tex(192,96,c=>{c.fillStyle=INK;c.font='700 62px '+SANS;c.textAlign='center';c.textBaseline='middle';c.fillText('SET',96,50)}));bl.position.z=.02;boss.add(bl);
+  const slots=[-1,0,1].map(i=>{const m=plane(.085,.085,null);m.position.set(i*.1,.28,.034);L.add(m);return m});
+  const lk=G.lock={g,L,dial,slots,frame,w,h,spot:s,a:0,n:0,center:V(),drawSlots(){slots.forEach((m,i)=>{m.material.map?.dispose();m.material.map=tex(96,96,c=>{c.fillStyle=i<G.entry.length?PAPER:'#1d0d15';c.beginPath();c.arc(48,48,44,0,TAU);c.fill();c.fillStyle=i<G.entry.length?INK:'#a5798a';c.font='54px '+SERIF;c.textAlign='center';c.textBaseline='middle';c.fillText(i<G.entry.length?G.entry[i]:['I','II','III'][i],48,52)});m.material.needsUpdate=true})}};
+  lk.drawSlots();W.updateMatrixWorld(true);lk.center=W.worldToLocal(dial.getWorldPosition(V()));
+  const playing=()=>G.mode!=='attract'&&G.phase!=='intro'&&G.phase!=='won';
+  addPress(boss,.11,.11,()=>{ // SET the number under the pointer
+    if(G.entry.length>2)return;G.entry.push(lk.n);snd.clunk(lk.center);lk.drawSlots();
+    if(G.entry.length===3){const want=G.order.map(k=>G.count[k]),ok=want.every((v,i)=>v===G.entry[i]);
+      if(ok)tween(.6,null,win);else tween(.7,k=>{L.position.x=Math.sin(k*40)*.012*(1-k)},()=>{snd.no(lk.center);G.entry=[];lk.drawSlots();toast(G.phase==='count'?'Not those numbers. Count again, in the order on the disc.':'The lock wants three numbers. Something else in the room knows them.')})}},{when:playing,vis:bc});
+  for(const s of[-1,1]){const n=new THREE.Group();n.position.set(s*.245,-.215,.045);L.add(n);const m=plane(.09,.09,tex(128,128,c=>{c.fillStyle='#c79245';c.beginPath();c.arc(64,64,60,0,TAU);c.fill();c.fillStyle=INK;c.fillRect(30,57,68,14);if(s>0)c.fillRect(57,30,14,68)}));n.add(m);addPress(n,.09,.09,()=>turnTo(lk.n+s),{when:playing,vis:m})}
+  const turnTo=k=>{const a0=lk.a,d=((k*30*DEG-a0+Math.PI)%TAU+TAU)%TAU-Math.PI;tween(.15,q=>lk.setA(a0+d*q))};
+  lk.setA=a=>{lk.a=a;dial.rotation.z=a;const n=((Math.round(a/(30*DEG))%12)+12)%12;if(n!==lk.n){lk.n=n;snd.tick(lk.center)}};
+  lk.snap=()=>turnTo(lk.n);
+  grabs.push({kind:'turn',pos:()=>lk.center,r:.2,range:5,when:playing,lk});
+}
+
+/* The keeper's note, with the hint bell under it */
+function buildNote(){const s=wallSpot(.42,.6,{v:1.4,vmin:1.2,vmax:1.6}),g=new THREE.Group();front(g,s);W.add(g);G.note={g,s,pos:wallPoint(s.wall,s.u,s.v,.05)};
+  const b=new THREE.Group();b.position.set(0,-.26,.03);g.add(b);const pts=[[0,.05],[.018,.047],[.026,.02],[.03,0],[.044,-.02],[.044,-.026]].map(p=>new THREE.Vector2(...p));const bell=new THREE.Mesh(new THREE.LatheGeometry(pts,24),brass());bell.material.side=THREE.DoubleSide;b.add(bell);
+  const l=plane(.2,.04,tex(320,64,c=>{c.fillStyle=PAPER;c.font='700 40px '+SANS;c.textAlign='center';c.fillText('Ring for a hint',160,46)}));l.position.set(0,-.055,0);b.add(l);
+  G.bell=b;addPress(b,.13,.13,hint,{when:()=>G.mode!=='attract'&&G.phase!=='intro'&&G.phase!=='won',vis:bell})}
+function buildNoteText(){const m=plane(.42,.46,tex(672,736,(g,w,h)=>{g.fillStyle=PAPER;g.beginPath();g.moveTo(8,14);g.lineTo(w-14,6);g.lineTo(w-6,h-16);g.lineTo(w*.6,h-6);g.lineTo(14,h-12);g.fill();g.fillStyle=INK;g.font='46px '+SERIF;
+  let y=wrap(g,'You sleep in my room, so I have locked the door.',46,84,w-90,52);y=wrap(g,'My lantern is '+G.lampSpot.text+'. Take it by the ring.',46,y+22,w-90,52);y=wrap(g,'Hold it close to the walls. They remember what eyes forget. Four marks open the box.',46,y+22,w-90,52);g.textAlign='right';g.fillText('The Keeper',w-50,h-44)}));m.position.set(0,.06,.004);G.note.g.add(m)}
+
+/* Puzzle 1: strongbox with four symbol wheels */
+function buildBox(){const s=wallSpot(.62,.46,{v:1.2,vmin:1.05,vmax:1.45}),g=new THREE.Group();front(g,s,.0);W.add(g);
+  const D=.12,mk=(w,h,d,x,y,z,m)=>{const b=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);b.position.set(x,y,z);g.add(b)};const dm=darkMetal();
+  mk(.6,.44,.015,0,0,.01,dm);mk(.6,.02,D,0,.21,D/2,dm);mk(.6,.02,D,0,-.21,D/2,dm);mk(.02,.44,D,-.29,0,D/2,dm);mk(.02,.44,D,.29,0,D/2,dm);
+  const door=new THREE.Group();door.position.set(-.3,0,D);g.add(door);const pan=new THREE.Mesh(new THREE.BoxGeometry(.6,.44,.02),new THREE.MeshStandardMaterial({color:0x7d2f3f,metalness:.35,roughness:.5}));pan.position.set(.3,0,.01);door.add(pan);
+  for(const y of[.2,-.2]){const b=new THREE.Mesh(new THREE.BoxGeometry(.6,.02,.012),brass());b.position.set(.3,y,.022);door.add(b)}
+  const t=plane(.5,.04,tex(800,64,c=>{c.fillStyle=PAPER;c.font='44px '+SERIF;c.textAlign='center';c.fillText('Four marks, in the order of their dots',400,46)}));t.position.set(.3,.165,.024);door.add(t);
+  const B=G.box={g,s,door,open:false,v:[],pos:wallPoint(s.wall,s.u,s.v,.12)};const faces=GN.map(n=>tex(160,160,c=>{c.fillStyle=PAPER;c.fillRect(0,0,160,160);glyph(c,n,80,80,118,INK,9)}));
+  const arrow=up=>tex(128,96,c=>{c.fillStyle='#c79245';c.beginPath();c.roundRect(4,4,120,88,14);c.fill();c.fillStyle=INK;c.beginPath();if(up){c.moveTo(64,20);c.lineTo(100,72);c.lineTo(28,72)}else{c.moveTo(64,76);c.lineTo(100,24);c.lineTo(28,24)}c.fill()});const au=arrow(1),ad=arrow(0);
+  let start;do start=[0,1,2,3].map(()=>Math.floor(rnd(6)));while(start.some((v,i)=>GN[v]===G.code[i]));
+  for(let i=0;i<4;i++){const x=.3+(i-1.5)*.135,f=plane(.11,.11,null);f.position.set(x,-.02,.026);door.add(f);B.v[i]=start[i];f.material.map=faces[start[i]];
+    [1,-1].forEach(d=>{const n=new THREE.Group();n.position.set(x,-.02+d*.1,.03);door.add(n);const m=plane(.11,.07,d>0?au:ad);n.add(m);
+      addPress(n,.115,.075,()=>{B.v[i]=(B.v[i]+d+6)%6;f.material.map=faces[B.v[i]];snd.press(B.pos);if(B.v.every((v,j)=>GN[v]===G.code[j]))openBox()},{vis:m,when:()=>!B.open&&G.mode!=='attract'&&G.phase!=='intro'})})}
+}
+function openBox(){const B=G.box;B.open=true;snd.good(B.pos);G.phase='shards';G.tier=0;G.idle=0;tween(.9,k=>B.door.rotation.y=-k*1.9);
+  tween(.1,null,()=>{toast('The box is open. Three pieces of a disc just flew off to hide. Listen for them.');G.shardSpots.forEach((s,i)=>makeShard(i,s))},.7)}
+
+/* Puzzle 2: a broken disc whose pieces hide behind furniture */
+const SR=.17,mid=i=>(90-60-i*120)*DEG,cen=i=>V(Math.cos(mid(i))*SR*.56,Math.sin(mid(i))*SR*.56,0);
+function buildMedal(){const s=wallSpot(.5,.56,{v:1.4,vmin:1.15,vmax:1.65}),g=new THREE.Group();front(g,s);W.add(g);
+  const back=new THREE.Mesh(new THREE.CircleGeometry(.2,48),new THREE.MeshStandardMaterial({color:0x1d0d15,roughness:.8}));back.position.z=.004;g.add(back);
+  const ring=new THREE.Mesh(new THREE.TorusGeometry(.2,.016,12,56),brass());ring.position.z=.016;g.add(ring);
+  const lines=plane(.38,.38,tex(256,256,c=>{c.translate(128,128);c.strokeStyle='#c79245';c.lineWidth=2.5;c.setLineDash([7,6]);for(let i=0;i<3;i++){const a=-(mid(i)+60*DEG);c.beginPath();c.moveTo(0,0);c.lineTo(114*Math.cos(a),114*Math.sin(a));c.stroke()}c.beginPath();c.arc(0,0,114,0,TAU);c.stroke()}));lines.position.z=.008;g.add(lines);
+  const t=plane(.44,.05,tex(704,80,c=>{c.fillStyle=PAPER;c.font='52px '+SERIF;c.textAlign='center';c.fillText('Make us whole, then count us',352,54)}));t.position.set(0,-.255,.01);g.add(t);
+  G.medal={g,s,pos:wallPoint(s.wall,s.u,s.v,.05),yaw:wallYaw(s.wall)}}
+function makeShard(i,spot){const g=new THREE.Group(),c=cen(i),sh=new THREE.Shape(),a=mid(i)-58*DEG,b=mid(i)+58*DEG;sh.moveTo(-c.x+Math.cos(mid(i))*.006,-c.y+Math.sin(mid(i))*.006);sh.lineTo(-c.x+Math.cos(a)*SR,-c.y+Math.sin(a)*SR);sh.absarc(-c.x,-c.y,SR,a,b,false);sh.closePath();
+  const m=new THREE.Mesh(new THREE.ExtrudeGeometry(sh,{depth:.014,bevelEnabled:true,bevelSize:.003,bevelThickness:.003,bevelSegments:2,curveSegments:20}),brass());g.add(m);
+  const k=G.order[i],f=plane(.15,.15,tex(256,256,c=>{moth(c,k,128,154,150);c.fillStyle=INK;c.font='74px '+SERIF;c.textAlign='center';c.fillText(['I','II','III'][i],128,66)}));f.position.set(0,.004,.019);g.add(f);
+  const halo=new THREE.Sprite(new THREE.SpriteMaterial({map:haloTex(),color:MOTHS[k].c,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,opacity:.6}));halo.scale.setScalar(.55);g.add(halo);
+  W.add(g);const S={kind:'carry',shard:i,g,halo,r:.1,range:1.8,spot,placed:false,ready:false,ping:rnd(3),pos:()=>g.position,when:()=>S.ready&&!S.placed};(G.shards??=[])[i]=S;grabs.push(S);
+  const from=G.box.pos.clone(),to=spot.p.clone(),top=G.room.floorY+1.9;tween(2.4,q=>{g.position.lerpVectors(from,to,q);g.position.y+=Math.sin(q*Math.PI)*Math.max(.2,top-Math.max(from.y,to.y));g.rotation.y=q*9},()=>{S.ready=true;snd.chime(g.position,660+i*110)},i*.7)}
+function placeShard(S){S.placed=true;for(const p of pointers)if(p.held===S){p.held=null;p.sticky=false}
+  const M=G.medal,to=M.g.localToWorld(cen(S.shard).setZ(.018)),end=W.worldToLocal(to),a=S.g.position.clone(),q0=S.g.quaternion.clone(),q1=M.g.quaternion.clone();S.halo.visible=false;
+  tween(.35,k=>{S.g.position.lerpVectors(a,end,k);S.g.quaternion.slerpQuaternions(q0,q1,k)},()=>{snd.clunk(M.pos);G.placed++;G.idle=0;G.tier=0;
+    if(G.placed===3){G.phase='count';snd.good(M.pos);tween(1.6,k=>{const s=1+.05*Math.sin(k*Math.PI*3);M.g.scale.setScalar(s)});toast('The disc is whole. Three moths, in order: I, II, III. How many of each are on your walls?')}else toast(3-G.placed===1?'One piece left.':'Two pieces left.')})}
+
+/* The lantern */
+let _halo;const haloTex=()=>{if(!_halo){_halo=tex(128,128,g=>{const q=g.createRadialGradient(64,64,0,64,64,64);q.addColorStop(0,'rgba(255,255,255,.9)');q.addColorStop(.3,'rgba(255,255,255,.3)');q.addColorStop(1,'rgba(255,255,255,0)');g.fillStyle=q;g.fillRect(0,0,128,128)});_halo.dispose=()=>{}}return _halo};
+function buildLantern(spot){const g=new THREE.Group(),B=brass(),add=(geo,m,y)=>{const x=new THREE.Mesh(geo,m);x.position.y=y;g.add(x);return x};
+  add(new THREE.TorusGeometry(.036,.005,10,32),B,0);add(new THREE.ConeGeometry(.06,.05,6),B,-.06);add(new THREE.CylinderGeometry(.062,.062,.012,6),B,-.09);add(new THREE.CylinderGeometry(.06,.07,.025,6),B,-.23);
+  for(let i=0;i<6;i++){const a=i*TAU/6,p=new THREE.Mesh(new THREE.CylinderGeometry(.004,.004,.13,6),B);p.position.set(Math.cos(a)*.056,-.155,Math.sin(a)*.056);g.add(p)}
+  const fl=add(new THREE.SphereGeometry(.022,16,12),new THREE.MeshBasicMaterial({color:0xfff0c8}),-.165);fl.scale.y=1.7;
+  const h=new THREE.Sprite(new THREE.SpriteMaterial({map:haloTex(),color:0xffb765,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,opacity:.75}));h.scale.setScalar(.7);h.position.y=-.16;g.add(h);
+  const light=new THREE.PointLight(0xffb870,3.2,4.5,1.6);light.position.y=-.16;g.add(light);
+  g.position.copy(spot.p).setY(Math.max(spot.p.y,G.room.floorY+.28));W.add(g);
+  const L=G.lantern={kind:'carry',lantern:true,g,fl,h,light,r:.12,range:2.2,pos:()=>g.position,when:()=>G.phase!=='intro'&&G.phase!=='won'&&G.mode!=='attract',ping:0};grabs.push(L)}
+
+/* Hints: each ring says a little more */
+function hint(){G.hints++;G.tier++;G.idle=0;snd.chime(G.note?.pos,1320);const T=G.tier;
+  if(G.phase==='lamp')return toast('The lantern is '+G.lampSpot.text+', near the floor. Pinch its ring to pick it up.');
+  if(G.phase==='marks'){const u=inks.filter(i=>i.type==='mark'&&!i.seen);
+    if(T===1&&u.length)return toast('Carry the lantern along the walls, within an arm\u2019s length. '+(4-u.length)+' of 4 marks found so far.');
+    if(u.length){const k=u[0];k.m.material.uniforms.uKeep.value=.9;k.seen=1;snd.chime(k.spot.p,990);return toast('A mark now glows without the lantern. Look around the walls.')}
+    if(T<3)return toast('One dot is the first wheel, four dots is the last. Set the wheels on the red box.');
+    return toast('Set the red box to: '+G.code.map(n=>({glass:'hourglass'}[n]||n)).join(', ')+'.')}
+  if(G.phase==='shards'){const S=(G.shards||[]).find(s=>s&&!s.placed&&!pointers.some(p=>p.held===s));if(!S)return toast('Bring the piece to the empty ring on the wall.');S.beam=8;snd.chime(S.g.position,990);return toast('One piece is '+(S.moved?'where you left it':S.spot.text)+'. A beam marks it for a moment.')}
+  if(G.phase==='count'){if(T===1)return toast('The moths are on the walls in the same hidden ink. Count each kind with the lantern.');
+    if(T===2){inks.filter(i=>i.type==='moths').forEach(i=>i.m.material.uniforms.uKeep.value=.9);return toast('All the moths now glow. Count them in the order on the disc, then dial each number and press SET.')}
+    return toast('Dial '+G.order.map(k=>G.count[k]).join(', then ')+', pressing SET after each.')}}
+
+function begin(){hideMenu();G.phase='lamp';G.mode=xr?'xr':'preview';tween(1.6,k=>dark.value=k*(G.room.kind==='outline'?.4:.5));snd.clunk(G.lock.center);tween(.1,null,()=>snd.chime(G.note.pos),1);toast('Your door just locked. Find the note on the wall.')}
+
+function win(){if(G.phase==='won')return;G.phase='won';snd.win();const lk=G.lock;
+  const sky=new THREE.Mesh(new THREE.PlaneGeometry(lk.w-.01,lk.h),new THREE.ShaderMaterial({uniforms:{uT:time,uO:{value:0}},transparent:true,vertexShader:inkVert,
+    fragmentShader:`varying vec2 vUv;varying vec3 p;uniform float uT,uO;float h(vec2 a){return fract(sin(dot(a,vec2(127.1,311.7)))*43758.5);}
+void main(){if(abs(vUv.x-.5)>uO*.5)discard;vec3 d=normalize(p-cameraPosition);float el=d.y,az=atan(d.x,d.z);vec3 c=mix(vec3(.96,.55,.42),vec3(.22,.13,.34),smoothstep(-.05,.55,el));
+vec2 q=vec2(az,el)*38.,i=floor(q),f=fract(q)-.5;float s=h(i);c+=step(.86,s)*smoothstep(.13,.0,length(f-(vec2(h(i+3.),h(i+7.))-.5)*.6))*(.6+.4*sin(uT*2.+s*90.))*smoothstep(.02,.3,el);
+float far=-.02+.05*sin(az*5.)+.02*sin(az*13.),near=-.14+.05*sin(az*3.+1.)+.015*sin(az*17.);c=mix(c,vec3(.42,.2,.34),step(el,far));c=mix(c,vec3(.13,.24,.25),step(el,near));
+c+=vec3(1.,.75,.5)*pow(max(0.,1.-abs(vUv.x-.5)*2.),.5)*.06;gl_FragColor=vec4(c,1.);}`}));
+  sky.position.set(0,lk.h/2,-.004);lk.g.add(sky);
+  tween(1.2,k=>{lk.L.position.y=1.2-k*k*.9;lk.L.rotation.z=k*.5;lk.L.scale.setScalar(Math.max(.001,1-k))},()=>lk.L.visible=false);
+  tween(2.6,k=>sky.material.uniforms.uO.value=k,null,1);const d0=dark.value;tween(3,k=>dark.value=d0*(1-k),null,1);
+  inks.forEach(i=>{const u=i.m.material.uniforms.uKeep,a=u.value;if(i.type==='moths'){tween(.8,k=>u.value=a*(1-k)+.0);
+    for(let j=0;j<G.count[i.k];j++){const m=new THREE.Group(),t=tex(128,128,c=>moth(c,i.k,64,64,120));for(const s of[-1,1]){const w=plane(.055,.11,t.clone(),{side:THREE.DoubleSide});const uv=w.geometry.attributes.uv;for(let q=0;q<4;q++)uv.setX(q,uv.getX(q)*.5+(s>0?.5:0));w.geometry.translate(s*.0275,0,0);w.userData.s=s;m.add(w)}
+      const a=i.spot.p.clone().add(V(rnd(-.25,.25),rnd(-.2,.2),0)),b=lk.g.localToWorld(V(rnd(-.25,.25),rnd(.8,1.7),.02)),e=W.worldToLocal(b),ph=rnd(9);m.position.copy(a);W.add(m);
+      tween(rnd(3.5,5.5),k=>{m.position.lerpVectors(a,e,k);m.position.y+=Math.sin(k*Math.PI)*.35+Math.sin(k*20+ph)*.06;const c=Math.sin(time.value*22+ph);m.children.forEach(w=>w.rotation.y=-w.userData.s*c*1.1);m.scale.setScalar(k>.9?Math.max(.01,(1-k)*10):1)},()=>m.visible=false,rnd(.8,2.2))}}});
+  const t=Math.round(G.time),T=Math.floor(t/60)+':'+String(t%60).padStart(2,'0');
+  tween(.1,null,()=>showMenu('You are free',['You opened the lock in '+T+(G.hints?', with '+G.hints+(G.hints>1?' hints.':' hint.'):', with no hints.'),'The doorway is only light. The real wall is still there, so please don\u2019t walk into it.'],[['Play again',()=>{hideMenu();G.shards=[];const R=G.room;rebuild(R)}],['Leave',leave]]),6)}
+
+/* ───────────── floating cards ───────────── */
+let menu=null,toastCard=null,toastT=0;
+const headLocal=()=>{const c=xr?renderer.xr.getCamera():camera,p=V().setFromMatrixPosition(c.matrixWorld),q=new THREE.Quaternion().setFromRotationMatrix(c.matrixWorld);const f=V(0,0,-1).applyQuaternion(q);W.worldToLocal(p);const iq=W.quaternion.clone().invert();f.applyQuaternion(iq);return{p,f}};
+function inFront(o,dist,dy){const{p,f}=headLocal(),d=f.clone().setY(0);if(d.lengthSq()<.01)d.set(0,0,-1);d.normalize();if(G.room)dist=Math.min(dist,Math.max(.35,rayWalls(G.room,p,d)-.12));o.position.copy(p).addScaledVector(d,dist);o.position.y+=dy;o.rotation.y=Math.atan2(-d.x,-d.z);return o}
+function hideMenu(){if(!menu)return;presses=presses.filter(b=>!menu.b.includes(b));W.remove(menu.g);disposeTree(menu.g);menu=null}
+function showMenu(title,lines,buttons){hideMenu();const g=new THREE.Group(),b=[],H=.4;
+  const bg=plane(.6,H,tex(960,640,(c,w,h)=>{c.fillStyle=PAPER;c.beginPath();c.roundRect(4,4,w-8,h-8,22);c.fill();c.fillStyle=INK;c.font='84px '+SERIF;c.fillText(title,54,112);c.font='500 40px '+SANS;let y=176;for(const l of lines)y=wrap(c,l,54,y,w-108,48)+10}));g.add(bg);
+  buttons.forEach(([label,fn],i)=>{const w=buttons.length>1?.255:.3,n=new THREE.Group();n.position.set(buttons.length>1?(i-.5)*.27:0,-H/2+.055,.015);const m=plane(w,.075,tex(512,150,(c,W2,h)=>{c.fillStyle=i?INK:CORAL;c.beginPath();c.roundRect(3,3,W2-6,h-6,20);c.fill();c.fillStyle=i?PAPER:INK;c.font='700 '+(label.length>16?48:58)+'px '+SANS;c.textAlign='center';c.textBaseline='middle';c.fillText(label,W2/2,h/2+2)}));n.add(m);g.add(n);const q=addPress(n,w,.08,()=>{snd.press();fn()},{vis:m});q.menu=true;q.label=label;q.cool=.6;b.push(q)});
+  inFront(g,xr?.62:.85,-.06);W.add(g);menu={g,b,title}}
+function toast(text,secs=8){G.lastToast=text;if(!xr){$('toast').textContent=text;$('toast').hidden=false;toastT=secs;return}
+  if(toastCard){W.remove(toastCard);disposeTree(toastCard)}toastCard=plane(.56,.14,tex(896,224,(c,w,h)=>{c.fillStyle=PAPER;c.beginPath();c.roundRect(3,3,w-6,h-6,20);c.fill();c.fillStyle=INK;c.font='500 44px '+SANS;wrap(c,text,36,62,w-72,52)}));inFront(toastCard,.9,-.46);toastCard.renderOrder=20;W.add(toastCard);toastT=secs}
+
+/* ═════════════ HANDS (and the mouse that stands in for them) ═════════════
+   pointer: pos = where the pinch is, tip = index fingertip, o/d = pointing ray, all in room space */
+const mkPointer=id=>({id,valid:false,pinch:false,was:false,pos:V(),tip:null,o:V(),d:V(0,0,-1),held:null,sticky:false,lost:0,hover:null,select:false});
+const pointers=[mkPointer('left'),mkPointer('right')];
+const dots=pointers.map(()=>{const m=new THREE.Mesh(new THREE.SphereGeometry(.007,12,8),new THREE.MeshBasicMaterial({color:0xffd9b0,transparent:true,opacity:.9}));m.visible=false;m.renderOrder=30;scene.add(m);return m});
+const cursors=pointers.map(()=>{const m=new THREE.Mesh(new THREE.RingGeometry(.012,.018,24),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,depthTest:false}));m.visible=false;m.renderOrder=40;scene.add(m);return m});
+const sees=(o,p)=>{const d=p.clone().sub(o),L=d.length();d.normalize();return !G.room.occ.some(b=>{if(inBox(o,b,.02)||inBox(p,b,.0))return false;const t=rayBox(o,d,b);return t!==null&&t<L-.03})};
+const Mi=new THREE.Matrix4();
+function localIn(node,pRoom){return node.worldToLocal(W.localToWorld(pRoom.clone()))}
+function aim(p){ // what the pointing ray would act on
+  let best=null,bt=1e9;const try_=(x,t,point)=>{if(t<bt&&(x.menu||!G.room||sees(p.o,point))){bt=t;best={x,t,point}}};
+  for(const b of presses){if(!b.when())continue;Mi.copy(b.node.matrixWorld).invert();const o=W.localToWorld(p.o.clone()).applyMatrix4(Mi),e=W.localToWorld(p.o.clone().add(p.d)).applyMatrix4(Mi).sub(o);if(e.z>-1e-3)continue;const t=-o.z/e.z;if(t<0||t>b.range)continue;const x=o.x+e.x*t,y=o.y+e.y*t,pad=xr?Math.min(.02,.008*t):.002;if(Math.abs(x)<b.w/2+pad&&Math.abs(y)<b.h/2+pad)try_(b,t-(b.menu?1:.03),p.o.clone().addScaledVector(p.d,t))}
+  for(const g of grabs){if(!g.when()||g===p.held||pointers.some(q=>q.held===g))continue;const c=g.lantern?g.pos().clone().setY(g.pos().y-.1):g.pos(),v=c.clone().sub(p.o),t=v.dot(p.d);if(t<0||t>g.range)continue;const off=v.addScaledVector(p.d,-t).length();if(off<Math.max(g.r*(g.lantern?1.15:1),xr?.05*t:0))try_(g,t+(g.kind==='turn'?.02:0),c)}
+  return best}
+function nearest(p){let best=null,bd=1e9;for(const g of grabs){if(!g.when()||pointers.some(q=>q.held===g))continue;let d=g.pos().distanceTo(p.pos);if(g.lantern)d=Math.min(d,g.pos().clone().setY(g.pos().y-.13).distanceTo(p.pos));if(d<g.r+.04&&d<bd){bd=d;best=g}}return best}
+function firePress(b){if(b.cool>0)return;b.cool=xr?.35:.12;b.vis.scale.setScalar(.88);tween(.18,k=>b.vis.scale.setScalar(.88+.12*k));if(!b.menu)G.idle=0;b.fn()}
+function handAngle(p){const lk=G.lock;Mi.copy(lk.L.matrixWorld).invert();let v;if(p.far){const o=W.localToWorld(p.o.clone()).applyMatrix4(Mi),e=W.localToWorld(p.o.clone().add(p.d)).applyMatrix4(Mi).sub(o);if(Math.abs(e.z)<1e-3)return null;v=o.addScaledVector(e,(.06-o.z)/e.z)}else v=W.localToWorld(p.pos.clone()).applyMatrix4(Mi);return Math.hypot(v.x,v.y)<.02?null:Math.atan2(v.y,v.x)}
+function take(p,g,far){p.held=g;p.far=far;p.ang=null;G.idle=0;if(g.kind==='carry'){snd.press(g.pos());if(g.lantern&&G.phase==='lamp'){G.phase='marks';G.tier=0;snd.good();toast('Now hold the lantern close to your walls.')}if(g.shard!==undefined){g.moved=true;toast('Bring this piece to the empty ring on the wall.')}}}
+function drop(p){const g=p.held;p.held=null;p.sticky=false;if(!g)return;if(g.kind==='turn')g.lk.snap();else{snd.press(g.pos());if(g.shard!==undefined&&g.pos().distanceTo(G.medal.pos)<.32)placeShard(g);
+  // never let something be dropped out of reach, outside the room
+  const R=G.room,q=g.pos();if(!inPoly(q.x,q.z,R.poly)){const d=V(R.center.x-q.x,0,R.center.z-q.z).normalize();for(let i=0;i<60&&!(inPoly(q.x,q.z,R.poly)&&edgeDist(q.x,q.z,R.poly)>.1);i++)q.addScaledVector(d,.1)}q.y=clamp(q.y,R.floorY+.28,R.ceilY-.2)}}
+function handleInput(dt){
+  for(const b of presses)b.cool=Math.max(0,b.cool-dt);
+  pointers.forEach((p,i)=>{
+    p.hover=null;cursors[i].visible=false;
+    if(!p.valid){p.lost+=dt;if(p.held&&p.lost>1.5&&xr)drop(p);if(xr)p.was=false;return}p.lost=0;
+    const down=p.pinch&&!p.was,up=!p.pinch&&p.was;p.was=p.pinch;
+    // a fingertip press must come in through the front, and never right after letting go of something
+    p.calm=p.held||p.pinch?.4:Math.max(0,(p.calm||0)-dt);
+    if(p.tip)for(const b of [...presses]){const l=localIn(b.node,p.tip),was=b.inside[p.id],now=l.z<.014;b.inside[p.id]=now;
+      if(now&&was===false&&!p.calm&&b.when()&&l.z>-.06&&Math.abs(l.x)<b.w/2+.008&&Math.abs(l.y)<b.h/2+.008)firePress(b)}
+    if(!p.held){
+      const near=xr?nearest(p):null;const a=near?null:aim(p);p.hover=near||a?.x||null;
+      if(a&&a.t>.12){cursors[i].visible=true;cursors[i].position.copy(W.localToWorld(a.point.clone()));cursors[i].lookAt(xr?V().setFromMatrixPosition(renderer.xr.getCamera().matrixWorld):camera.position);cursors[i].scale.setScalar(clamp(a.t,.5,3))}
+      if(down){let hit=near;
+        if(!hit&&xr)for(const b of presses)if(b.when()){const l=localIn(b.node,p.pos);if(Math.abs(l.x)<b.w/2+.015&&Math.abs(l.y)<b.h/2+.015&&Math.abs(l.z)<.05){hit=b;break}}
+        const far=!hit;hit=hit||a?.x;if(hit){if(hit.kind==='press')firePress(hit);else take(p,hit,far)}}
+    }else if(up&&!p.sticky)drop(p);
+    const g=p.held;if(!g)return;
+    if(g.kind==='turn'){const n=handAngle(p);if(n!==null){if(p.ang!==null)g.lk.setA(g.lk.a+((n-p.ang+Math.PI*3)%TAU)-Math.PI);p.ang=n;G.idle=0}return}
+    g.g.position.lerp(p.pos,1-Math.exp(-dt*(xr?22:16)));
+    if(g.shard!==undefined){const m=G.medal,d=g.pos().distanceTo(m.pos),target=d<.8?m.yaw:Math.atan2(headLocal().p.x-g.pos().x,headLocal().p.z-g.pos().z);const q=new THREE.Quaternion().setFromAxisAngle(UP,target);g.g.quaternion.slerp(q,1-Math.exp(-dt*9));if(d<.15)placeShard(g)}
+  })}
+
+/* ── real hands ── */
+const JN=['wrist','thumb-metacarpal','thumb-phalanx-proximal','thumb-phalanx-distal','thumb-tip',...['index','middle','ring','pinky'].flatMap(f=>['metacarpal','phalanx-proximal','phalanx-intermediate','phalanx-distal','tip'].map(s=>f+'-finger-'+s))];
+const handMask=pointers.map(()=>{const m=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1,1),new THREE.MeshBasicMaterial({colorWrite:false}),25*3);m.frustumCulled=false;m.visible=false;m.renderOrder=-15;scene.add(m);return m}); // lets your real fingers show in front of game objects
+const _m=new THREE.Matrix4(),_a=V(),_b=V();
+function readHands(frame,ref){
+  const Winv=W.matrixWorld.clone().invert(),seen={};
+  for(const src of frame.session.inputSources){const i=src.handedness==='left'?0:1,p=pointers[i];if(seen[i]&&!src.hand)continue;
+    const ray=frame.getPose(src.targetRaySpace,ref);if(ray){const m=_m.fromArray(ray.transform.matrix);p.o.setFromMatrixPosition(m).applyMatrix4(Winv);p.d.set(0,0,-1).transformDirection(m).transformDirection(Winv)}
+    if(src.hand){const J=JN.map(n=>{const s=src.hand.get(n);return s&&frame.getJointPose?.(s,ref)}),I=J[9],T=J[4];if(!I||!T)continue;seen[i]=1;
+      const it=I.transform.position,tt=T.transform.position;_a.set(it.x,it.y,it.z);_b.set(tt.x,tt.y,tt.z);const gap=_a.distanceTo(_b);
+      p.pinch=p.pinch&&p.valid?gap<.04:gap<.022;p.tip=(p.tip||V()).copy(_a).applyMatrix4(Winv);p.pos.copy(_a).add(_b).multiplyScalar(.5).applyMatrix4(Winv);if(!ray){p.o.copy(p.pos);const h=headLocal();p.d.copy(p.pos).sub(h.p).normalize()}p.valid=true;
+      dots[i].visible=true;dots[i].position.copy(_a);
+      const M=handMask[i];M.visible=true;let k=0;for(let j=0;j<25;j++){const A=J[j],B=J[j===0?0:(j-1)%5===4||j===1||(j>4&&(j-5)%5===0)?0:j-1]||A;for(let q=0;q<3;q++){if(!A){M.setMatrixAt(k++,_m.makeScale(0,0,0));continue}const a=A.transform.position,b=B.transform.position,t=q/3,r=(A.radius||.009)*.95;_m.makeScale(r,r,r).setPosition(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.z+(b.z-a.z)*t);M.setMatrixAt(k++,_m)}}M.instanceMatrix.needsUpdate=true;
+    }else{const gp=src.gripSpace&&frame.getPose(src.gripSpace,ref);if(!gp&&!ray)continue;seen[i]=1;p.tip=null;const q=(gp||ray).transform.position;p.pos.set(q.x,q.y,q.z).applyMatrix4(Winv);p.pinch=p.select;p.valid=true}}
+  pointers.forEach((p,i)=>{if(!seen[i]){p.valid=false;dots[i].visible=handMask[i].visible=false}})}
+
+/* ── mouse and keyboard ── */
+const keys={},view={yaw:0,pitch:0,h:1.6},mouse={x:0,y:0,down:false,look:false,lx:0,ly:0,moved:0};
+addEventListener('keydown',e=>{if(G.mode!=='preview')return;keys[e.code]=true;if(e.code==='KeyF'&&!e.repeat&&pointers[0].held)drop(pointers[0]);if(e.code==='KeyC'&&!e.repeat)view.crouch=!view.crouch;if(/Arrow|Space/.test(e.code))e.preventDefault()});
+addEventListener('keyup',e=>keys[e.code]=false);addEventListener('blur',()=>{for(const k in keys)keys[k]=false;mouse.down=mouse.look=false});
+const cv=$('c'),setM=e=>{mouse.x=e.clientX/innerWidth*2-1;mouse.y=1-e.clientY/innerHeight*2};
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+cv.addEventListener('pointerdown',e=>{if(G.mode!=='preview')return;try{cv.setPointerCapture(e.pointerId)}catch{}setM(e);mouse.lx=e.clientX;mouse.ly=e.clientY;mouse.moved=0;mouseRay();
+  const p=pointers[1];if(e.button===2){mouse.look=true;return}if(p.held&&p.sticky){mouse.look=true;return}if(aim(p)){mouse.down=true;mouse.fresh=true}else mouse.look=true});
+cv.addEventListener('pointermove',e=>{setM(e);if(mouse.look){const dx=e.clientX-mouse.lx,dy=e.clientY-mouse.ly;mouse.moved+=Math.abs(dx)+Math.abs(dy);view.yaw+=dx*.0042;view.pitch=clamp(view.pitch+dy*.0042,-1.35,1.35)}mouse.lx=e.clientX;mouse.ly=e.clientY});
+const pu=()=>{mouse.look=false;if(mouse.fresh)mouse.release=true;else mouse.down=false};cv.addEventListener('pointerup',pu);cv.addEventListener('pointercancel',pu);
+const ray=new THREE.Raycaster();
+function mouseRay(){camera.updateMatrixWorld();ray.setFromCamera(mouse,camera);const p=pointers[1];p.o.copy(ray.ray.origin);p.d.copy(ray.ray.direction);let t=Math.min(1.1,rayWalls(G.room,p.o,p.d)-.05);p.pos.copy(p.o).addScaledVector(p.d,Math.max(.25,t))}
+function previewInput(dt){
+  const f=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0),s=(keys.KeyD?1:0)-(keys.KeyA?1:0),R=G.room;view.yaw+=((keys.ArrowLeft||keys.KeyQ?1:0)-(keys.ArrowRight||keys.KeyE?1:0))*dt*1.8;
+  view.h+=((view.crouch?.6:1.6)-view.h)*Math.min(1,dt*8);const v=1.7*dt,ok=(x,z)=>inPoly(x,z,R.poly)&&edgeDist(x,z,R.poly)>.25&&!R.furn.some(b=>inBox(V(x,b.c.y,z),b,.14));
+  const dx=(-Math.sin(view.yaw)*f+Math.cos(view.yaw)*s)*v,dz=(-Math.cos(view.yaw)*f-Math.sin(view.yaw)*s)*v,c=camera.position;if(ok(c.x+dx,c.z))c.x+=dx;if(ok(c.x,c.z+dz))c.z+=dz;c.y=view.h;camera.rotation.set(view.pitch,view.yaw,0,'YXZ');mouseRay();
+  const[l,r]=pointers;r.valid=true;r.pinch=mouse.down;mouse.fresh=false;if(mouse.release){mouse.release=mouse.down=false} // a quick click still lasts one frame
+  l.valid=true;l.pinch=!!l.held;l.d.set(0,-1,0);l.o.copy(c).setY(-9);
+  l.pos.copy(V(-.24,-.12,-.55).applyQuaternion(camera.quaternion)).add(c);{const d=l.pos.clone().sub(c).setY(0),L=d.length();d.normalize();const t=rayWalls(R,c,d);if(t<L+.1)l.pos.addScaledVector(d,-(L+.1-t))}
+  // picking something up with a click keeps it in hand: lantern in the left, pieces in the right
+  if(r.held?.lantern){l.held=r.held;l.was=l.pinch=true;l.sticky=true;r.held=null}else if(r.held?.shard!==undefined)r.sticky=true;
+  cv.style.cursor=mouse.look?'grabbing':r.hover?'pointer':'grab'}
+
+/* ═════════════ STARTING AND STOPPING ═════════════ */
+let xr=null,ref=null,scan=null,anchor=null,anchor0=null;
+function rebuild(R){dark.value=0;setRoom({...R,bulk:R.bulk||[]});G.shards=[];newGame();intro()}
+function describe(R){if(R.kind!=='scan')return R.kind==='pretend'?'This is a pretend room. In the headset it will be your own.':'I am using a simple outline instead of your room. Clear some space to walk in.';
+  const c={};R.furn.forEach(f=>{const n=f.label==='other'?'other thing':nameOf(f);c[n]=(c[n]||0)+1});const l=Object.entries(c).slice(0,4).map(([n,k])=>k+' '+(k>1?plural(n):n));return 'I can see '+R.walls.length+' walls'+(R.door?', your door':'')+(l.length?', '+l.join(', '):'')+'.'}
+function intro(){G.phase='intro';G.mode=xr?'xr':'preview';showMenu('Your Room, Locked',[describe(G.room),xr?'Touch things with a fingertip. Pinch and hold to carry or turn. You can also point and pinch.':'Click to touch or pick up. Hold and drag to turn the dial. Drag empty space to look.'],[['Lock the door',begin]])}
+
+function attract(){xr=null;G.mode='attract';W.position.set(0,0,0);W.rotation.set(0,0,0);W.updateMatrixWorld(true);setRoom(pretendRoom());G.shards=[];newGame();G.mode='attract';G.phase='idle';dark.value=0;amb.intensity=.42;sun.intensity=.18;scene.environmentIntensity=.35;camera.fov=62;camera.updateProjectionMatrix();$('start').hidden=false;$('hud').hidden=$('toast').hidden=true}
+function preview(){audioOn();$('start').hidden=true;$('hud').hidden=false;camera.fov=68;resize();Object.assign(view,{yaw:0,pitch:0,h:1.6,crouch:false});camera.position.set(.2,1.6,.0);camera.rotation.set(0,0,0);camera.updateMatrixWorld();G.shards=[];setRoom(pretendRoom());newGame();intro();cv.focus?.()}
+function leave(){if(xr)xr.end().catch(()=>{});else attract()}
+
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+async function enterXR(){audioOn();const say=t=>$('status').textContent=t;$('goXR').disabled=true;say('Starting…');
+  try{const s=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['local-floor'],optionalFeatures:['hand-tracking','plane-detection','mesh-detection','anchors','bounded-floor']});
+    renderer.xr.setReferenceSpaceType('local-floor');
+    s.addEventListener('end',()=>{try{anchor?.delete?.()}catch{}xr=null;anchor=anchor0=scan=ref=null;dots.concat(handMask,cursors).forEach(o=>o.visible=false);pointers.forEach(p=>{p.valid=p.pinch=p.select=false;p.held=null;p.tip=null});$('goXR').disabled=false;say('Welcome back. Your room scan has been forgotten.');attract();setTimeout(resize,60)});
+    for(const[ev,v]of[['selectstart',true],['selectend',false]])s.addEventListener(ev,e=>{if(!e.inputSource.hand)pointers[e.inputSource.handedness==='left'?0:1].select=v});
+    clearWorld();G.room=null;G.mode='scan';G.phase='scan';dark.value=0;amb.intensity=1.5;sun.intensity=1.3;scene.environmentIntensity=.8;
+    await renderer.xr.setSession(s);xr=s;scan={t:0,asked:false,bounds:null};$('start').hidden=true;
+    s.requestReferenceSpace('bounded-floor').then(b=>scan&&(scan.bounds=b)).catch(()=>{});
+  }catch(e){$('goXR').disabled=false;console.warn('XR',e?.name);say(e?.name==='SecurityError'||blocked()?'This page is not allowed to start mixed reality where it is open now. The preview on this screen still works.':e?.name==='NotAllowedError'?'The headset did not allow mixed reality. Press the button again and choose Allow.':'Mixed reality could not start here ('+(e?.name||'unknown')+'). Open this page in the Quest 3 browser.');if(G.mode!=='attract')attract()}}
+const blocked=()=>{try{const f=document.permissionsPolicy||document.featurePolicy;return f&&f.features().includes('xr-spatial-tracking')&&!f.allowsFeature('xr-spatial-tracking')}catch{return false}};
+
+function useOutline(frame){hideMenu();const{p,f}=headLocal();let B=null;const b=scan?.bounds;if(b?.boundsGeometry?.length){const pose=frame?.getPose(b,ref);if(pose){const m=new THREE.Matrix4().fromArray(pose.transform.matrix);B=b.boundsGeometry.map(q=>V(q.x,0,q.z).applyMatrix4(m))}}scan=null;rebuild(outlineRoom(p,Math.atan2(-f.x,-f.z),B));G.wantAnchor=true}
+function scanStep(frame,dt){ // wait for the headset to hand over the room; offer choices if it does not
+  if(!scan||scan.capturing)return;scan.t+=dt;if(scan.useOutline)return useOutline(frame);
+  if(scan.t>.4&&!scan.said){scan.said=1;toast('Reading your room…',4)}
+  if(scan.t>1.5&&(scan.next||0)<scan.t){scan.next=scan.t+.5;const{p}=headLocal();let R=null;try{R=readScan(frame,ref,p)}catch(e){console.warn('scan',e.message)}
+    // planes arrive over a few frames: take the room once two readings agree
+    const sig=R&&R.walls.length+':'+R.furn.length+':'+R.bulk.length;if(R&&sig===scan.sig){scan=null;hideMenu();rebuild(R);G.wantAnchor=true;return}scan.sig=sig}
+  if(scan.t>4.5&&!menu){const B=[['Use a simple outline',()=>{scan.useOutline=true}]];
+    if(xr.initiateRoomCapture&&!scan.asked)B.unshift(['Scan my room',()=>{scan.asked=true;hideMenu();scan.capturing=true;Promise.resolve().then(()=>xr.initiateRoomCapture()).catch(()=>{}).then(()=>{if(scan){scan.capturing=false;scan.t=1;scan.said=0}})}]);
+    showMenu('No room scan yet',['The headset has not shared a room scan. You can scan the room now, or play inside a simple outline.','Either way, nothing about your room is saved or sent.'],B)}}
+function keepAnchored(frame){ // if the headset re-centres, the puzzles stay on the real walls
+  if(G.wantAnchor){G.wantAnchor=false;const c=G.room.center,w=W.localToWorld(c.clone());try{anchor?.delete?.()}catch{}anchor=anchor0=null;try{frame.createAnchor?.(new XRRigidTransform({x:w.x,y:w.y,z:w.z}),ref)?.then(a=>{anchor=a;anchor0=null}).catch(()=>{})}catch{}}
+  if(!anchor)return;const pose=frame.getPose(anchor.anchorSpace,ref);if(!pose)return;const m=new THREE.Matrix4().fromArray(pose.transform.matrix),x=V().setFromMatrixColumn(m,0),A=new THREE.Matrix4().makeRotationY(Math.atan2(-x.z,x.x)).setPosition(m.elements[12],m.elements[13],m.elements[14]);
+  if(!anchor0){anchor0=A.clone().invert().multiply(W.matrixWorld);return}
+  A.multiply(anchor0).decompose(W.position,W.quaternion,W.scale);W.scale.setScalar(1);W.updateMatrixWorld(true)}
+
+/* ───────────── every frame ───────────── */
+let last=0;
+function tick(now,frame){
+  const dt=Math.min(.05,(now-last)/1000||0);last=now;time.value=now/1000;
+  if(xr&&frame){ref=renderer.xr.getReferenceSpace();if(ref){keepAnchored(frame);readHands(frame,ref);const c=renderer.xr.getCamera();if(c.cameras.length||frame.getViewerPose(ref))scanStep(frame,dt)}}
+  else if(!xr&&G.mode==='preview')previewInput(dt);
+  else if(G.mode==='attract'){const a=now/6500,portrait=innerWidth<innerHeight;camera.position.set(1.75+.12*Math.sin(a),1.55,1.75);camera.lookAt(portrait?-.6:-.55+.15*Math.sin(a*.7),portrait?.75:.9,-1.6);
+    const L=G.lantern;if(L)L.g.position.set(-.5+1.0*Math.sin(a*1.3),1.5+.12*Math.sin(a*2.1),-1.62)}
+  if(G.mode!=='attract'&&(!xr||frame)){handleInput(dt);
+    if(!xr&&G.mode==='preview'){const t=G.phase==='intro'||G.phase==='won'?1.2:.5;amb.intensity+=(t-amb.intensity)*dt*1.5;sun.intensity+=(t*.75-.2-sun.intensity)*dt*1.5;scene.environmentIntensity=.35+.3*(amb.intensity-.5)}}
+  runTweens(dt);
+  if(G.lantern){const L=G.lantern;L.light.position.y=-.16;W.updateMatrixWorld(true);L.fl.getWorldPosition(lamp.pos.value);const f=1+.06*Math.sin(now/90)+.04*Math.sin(now/37);L.h.scale.setScalar(.7*f);L.light.intensity=(G.phase==='intro'?1.4:2.5)*f;if(G.phase==='intro'){L.h.material.opacity=.3}else L.h.material.opacity=.75;L.g.rotation.z=pointers.some(p=>p.held===L)?Math.sin(now/600)*.06:0}
+  const playing=['lamp','marks','shards','count'].includes(G.phase)&&(!xr||xr.visibilityState==='visible');
+  if(playing){G.time+=dt;G.idle+=dt;const H=headLocal();
+    for(const k of inks)if(!k.seen){const d=k.spot.p.distanceTo(W.worldToLocal(lamp.pos.value.clone()));if(d<.85){const v=k.spot.p.clone().sub(H.p).normalize();if(v.dot(H.f)>.75&&pointers.some(p=>p.held?.lantern)){k.seen=1;snd.chime(k.spot.p,k.type==='mark'?784:588);G.idle=0}}}
+    if(G.phase==='marks'&&!G.seenAll&&inks.filter(k=>k.type==='mark').every(k=>k.seen)){G.seenAll=true;toast('That is all four marks. The red box is waiting.')}
+    if(G.phase==='lamp'){const L=G.lantern;if((L.ping-=dt)<0){L.ping=4;snd.chime(L.g.position,440)}}
+    if(G.phase==='shards')for(const s of G.shards)if(s?.ready&&!s.placed&&!pointers.some(p=>p.held===s)){s.g.rotation.y+=dt*.8;s.halo.material.opacity=.45+.25*Math.sin(now/300);if((s.ping-=dt)<0){s.ping=5;snd.chime(s.g.position,660+s.shard*110)}
+      if(s.beam>0){s.beam-=dt;if(!s.bm){s.bm=new THREE.Mesh(new THREE.CylinderGeometry(.03,.03,3,12,1,true),new THREE.MeshBasicMaterial({color:MOTHS[G.order[s.shard]].c,transparent:true,opacity:.5,depthWrite:false,depthTest:false}));W.add(s.bm)}s.bm.position.copy(s.g.position).setY(G.room.floorY+1.5);s.bm.visible=true}else if(s.bm)s.bm.visible=false}else if(s?.bm)s.bm.visible=false;
+    if(G.idle>170){G.idle=60;snd.chime(G.note.pos,1320);toast('Stuck? Ring the little bell under the note.')}}
+  for(const b of presses)if(b.cool<=0){const h=pointers.some(p=>p.hover===b);b.vis.scale.lerp(_a.setScalar(h?1.1:1),.3)}
+  if(toastCard){_a.copy(toastCard.position);const y=toastCard.rotation.y;inFront(toastCard,.9,-.46);const k=1-Math.exp(-dt*3),ny=toastCard.rotation.y;toastCard.position.lerpVectors(_a,toastCard.position.clone(),k);toastCard.rotation.y=y+(((ny-y+Math.PI*3)%TAU)-Math.PI)*k} // messages drift along below your gaze
+  if(toastT>0&&(toastT-=dt)<=0){$('toast').hidden=true;if(toastCard){W.remove(toastCard);disposeTree(toastCard);toastCard=null}}
+  listen(xr?(()=>{const c=renderer.xr.getCamera();return{position:V().setFromMatrixPosition(c.matrixWorld),quaternion:new THREE.Quaternion().setFromRotationMatrix(c.matrixWorld)}})():camera);
+  renderer.render(scene,camera)}
+
+/* ───────────── boot ───────────── */
+await Promise.race([Promise.all([document.fonts.load('40px "IM Fell English"'),document.fonts.load('700 40px "Alegreya Sans"'),document.fonts.load('500 40px "Alegreya Sans"')]).catch(()=>{}),wait(2500)]);
+attract();renderer.setAnimationLoop(tick);
+$('goPreview').onclick=preview;$('goXR').onclick=enterXR;$('quit').onclick=leave;$('hintBtn').onclick=()=>{if(!['intro','won','idle'].includes(G.phase))hint()};
+for(const[id,k]of[['padF','KeyW'],['padB','KeyS']]){const b=$(id);b.onpointerdown=()=>keys[k]=true;b.onpointerup=b.onpointerleave=b.onpointercancel=()=>keys[k]=false}
+$('goPreview').disabled=false;
+(async()=>{let ok=false,err=null;try{ok=!!navigator.xr&&await navigator.xr.isSessionSupported('immersive-ar')}catch(e){err=e}
+  $('goXR').disabled=!ok;$('status').textContent=ok?'Headset ready. Put your controllers down and use your hands.':(navigator.xr&&(err||blocked()))?'Mixed reality is blocked where this page is open now. The preview on this screen still works.':'To play in your own room, open this page in the Quest 3 browser. Here you can try the preview.'})();
+// small handle used by the automated test
+window.yrl={G,THREE,W,camera,view,pointers,get presses(){return presses},get inks(){return inks},get grabs(){return grabs},get menu(){return menu},get xr(){return xr},GN};
+</script>
+</body>
+</html>

@@ -14,6 +14,7 @@ import type { RoomSession } from '../game/useGameRoom'
 const HEADSET_GAMES = [
   { href: './custard/', title: 'Custard Countdown', blurb: 'One player in a Quest 3, one with the manual on a phone. Talk fast.' },
   { href: './no-touch/', title: 'No Touch', blurb: 'Steer the ball by moving walls. Never touch it. Quest 3 or a mouse.' },
+  { href: './your-room-locked/', title: 'Your Room, Locked', blurb: 'An escape room on your own walls. Hands only. Quest 3 or a mouse.' },
 ]
 
 type HomeScreenProps = {

@@ -8,7 +8,7 @@ A place is named. Everyone drops a pin. When time is up, the map shows every gue
 
 **Answer Smash** works the same way: two clues, one combined answer, plus spoonerisms and TV show rounds. Cards come from the private `ops-inbox` library. To refresh them, run `python3 scripts/import-cards.py path/to/ops-inbox/hog/content`.
 
-**No Touch** and **Custard Countdown** are single-file Quest 3 games in `public/no-touch/` and `public/custard/`, with a mouse preview. Their source and tests are in the private `ops-inbox` repo.
+**No Touch**, **Custard Countdown** and **Your Room, Locked** are single-file Quest 3 games in `public/no-touch/`, `public/custard/` and `public/your-room-locked/`, with a mouse preview. Their source and tests are in the private `ops-inbox` repo.
 
 `src/party/` holds the parts both TV games share.
 
