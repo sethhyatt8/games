@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Paper Plane Post</title>
+<meta name="description" content="Fold letters into paper planes and throw them across a floating paper city. A WebXR game for the Quest 3 browser, with a mouse and touch version.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&display=swap">
+<style>
+:root{color-scheme:light;--ink:#22315c;--paper:#fffaf0;--stamp:#d8432f}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#8cc7e0;color:var(--ink);font:500 17px/1.45 'Bricolage Grotesque',system-ui,sans-serif;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none}
+#start{position:fixed;inset:auto auto 0 0;max-height:100%;overflow:auto;width:min(560px,100%);padding:clamp(20px,4vw,40px);background:var(--paper);clip-path:polygon(0 0,calc(100% - 56px) 0,100% 56px,100% 100%,0 100%)}
+#start::after{content:'';position:absolute;top:0;right:0;width:56px;height:56px;background:linear-gradient(45deg,#dccfb4 50%,transparent 50%)}
+h1{font-weight:800;font-size:clamp(40px,7vw,64px);line-height:.98;letter-spacing:-.02em;margin:0 48px 14px 0;text-wrap:balance}
+p{margin:0 0 16px;max-width:52ch}
+.row{display:flex;flex-wrap:wrap;gap:10px}
+button{font:800 17px/1.2 'Bricolage Grotesque',system-ui,sans-serif;min-height:48px;padding:12px 20px;border:2px solid var(--ink);border-radius:6px;background:var(--paper);color:var(--ink);cursor:pointer;touch-action:manipulation}
+button.main{background:var(--stamp);border-color:var(--stamp);color:#fff}
+button:disabled{opacity:.5;cursor:default}button:focus-visible,input:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+#status{margin:12px 0 0;min-height:1.5em;font-size:15px}
+#card{position:fixed;top:14px;left:14px;width:min(370px,calc(100% - 28px));background:var(--paper);padding:14px 18px;border-top:7px solid var(--tint,var(--stamp))}
+#card b{display:block;font-weight:800;font-size:22px;line-height:1.15}#card span{display:block}#card .note{margin-top:6px}
+#hud{position:fixed;inset:auto 0 0 0;padding:12px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:center}
+#hud button{min-height:44px;padding:8px 15px;font-size:15px}
+#hud label{display:flex;gap:10px;align-items:center;background:var(--paper);border-radius:6px;padding:0 14px;min-height:44px;font-size:15px}
+#hud input{accent-color:var(--stamp);width:120px}
+[hidden]{display:none!important}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.min.js"}}</script>
+</head>
+<body>
+<canvas id="c" tabindex="0" aria-label="Paper Plane Post game"></canvas>
+<main id="start">
+  <h1>Paper Plane Post</h1>
+  <p>The city floats, so the mail flies. Fold each letter into a plane, bend its wings, and throw it to the right door. How you fold it decides how it flies.</p>
+  <div class="row"><button id="goXR" class="main" disabled>Play in VR</button><button id="goPreview" disabled>Play on this screen</button></div>
+  <p id="status" role="status">Loading…</p>
+</main>
+<section id="card" aria-live="polite" hidden><b></b><span class="place"></span><span class="note"></span></section>
+<div id="hud" hidden>
+  <label>Throw strength <input id="power" type="range" min="1" max="4.6" step=".05" value="2.4"></label>
+  <button id="unfold">Unfold</button><button id="skip">Skip letter</button><button id="quit">Leave</button>
+</div>
+<script>addEventListener('error',e=>{const s=document.getElementById('status');if(s&&!window.pp)s.textContent='The game could not load ('+(e.message||'a file was blocked')+'). Check the connection and reload.'},true)</script>
+<script type="module" src="game.js"></script>
+</body>
+</html>

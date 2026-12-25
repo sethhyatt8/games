@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The Orrery</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Marcellus&display=swap">
+<style>
+:root{color-scheme:dark;--night:#071824;--cream:#f4e8cc;--brass:#e6b45e}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--night);color:var(--cream);font:18px/1.5 Marcellus,"Palatino Linotype",Palatino,Georgia,serif;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#start{position:fixed;inset:0;display:flex;align-items:flex-end;padding:clamp(18px,5vw,60px);background:linear-gradient(75deg,#071824f2 0,#071824c0 38%,#07182400 68%);overflow:auto}
+#start>div{max-width:560px}
+h1{font-weight:400;font-size:clamp(46px,8vw,88px);line-height:1;margin:0 0 16px}
+p{margin:0 0 20px;max-width:52ch}
+.row{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:16px}
+button{font:inherit;min-height:50px;padding:10px 22px;border:1.5px solid var(--brass);border-radius:4px;background:#071824b0;color:var(--cream);cursor:pointer}
+button.main{background:var(--brass);color:#1d1206}
+button:hover:not(:disabled){filter:brightness(1.12)}button:focus-visible{outline:3px solid #fff;outline-offset:3px}button:disabled{opacity:.55;cursor:default}
+#charts{gap:8px;align-items:center}#charts button{min-width:46px;min-height:44px;padding:6px 10px}#charts button[aria-pressed=true]{background:var(--cream);color:#1d1206}
+#status{min-height:1.5em;margin:0}
+#hud{position:fixed;inset:0 0 auto 0;display:flex;flex-wrap:wrap;gap:6px 22px;justify-content:center;align-items:center;padding:10px 16px;background:#071824d0;font-size:16px}
+#hud button{min-height:42px;padding:6px 14px}
+[hidden]{display:none!important}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"}}</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<main id="start"><div>
+  <h1>The Orrery</h1>
+  <p>A clockwork observatory has stopped, and you are standing where its Sun should be. Fit the wheels, turn the crank, and bring the planets home under the stars.</p>
+  <div class="row"><button id="vr" class="main" disabled>Enter VR</button><button id="flat" disabled>Try it on this screen</button></div>
+  <div class="row" id="charts" hidden><span>Start at chart</span></div>
+  <p id="status" role="status">Loading…</p>
+</div></main>
+<div id="hud" hidden><span>Drag the view to look around</span><span>Drag wheels, crank and chain</span><span>Scroll to twist a glass</span><span>Click a clutch to hold it</span><button id="hint">Hint</button><button id="quit">Leave</button></div>
+<script>addEventListener('error',e=>{const s=document.getElementById('status');if(s&&!window.orrery)s.textContent='The game could not load ('+(e.message||'a file was blocked')+'). Check the connection and reload.'},true)</script>
+<script type="module" src="main.js"></script>
+</body>
+</html>

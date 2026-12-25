@@ -21,6 +21,8 @@ const HEADSET_GAMES = [
   { href: './keepers-tide/', title: 'The Keeper’s Tide', blurb: 'Escape a flooding sea cave under a lighthouse in about 20 minutes. Quest 3 or a computer.' },
   { href: './storm-conductor/', title: 'Storm Conductor', blurb: 'Make the weather over a tiny island with your hands, and the music follows. Quest 3 or a mouse.' },
   { href: './crew-of-me/', title: 'Crew of Me', blurb: 'Run a star foundry built for four by teaming up with recordings of yourself. Quest 3 or a mouse.' },
+  { href: './the-orrery/', title: 'The Orrery', blurb: 'Fit gears in a clockwork observatory and swing the planets into line around you. Quest 3 or a mouse.' },
+  { href: './paper-plane-post/', title: 'Paper Plane Post', blurb: 'Fold letters into planes and throw them across a floating paper city. Quest 3, a mouse or a phone.' },
 ]
 
 type HomeScreenProps = {
