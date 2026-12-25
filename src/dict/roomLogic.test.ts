@@ -1,4 +1,4 @@
-import { matchesReal, tidy, titleCase } from './match'
+import { matchesReal, tidy } from './match'
 import { applyDictMessage, emptyDictRoom, joinDictRoom, normalizeDictRoom, freshWords, revealOrder, type DictRoom } from './roomLogic'
 import type { DictMessage } from './protocol'
 import { DICT_WORDS, pickWord, wordById } from './words'
@@ -61,10 +61,10 @@ const close = (r: DictRoom) => {
   return say(r, 'tv', { type: 'timesUp', round: r.round, phase: r.phase as 'writing' | 'voting' })
 }
 room = wire(close(room))
-check(room.options.every((o) => o.text === titleCase(o.text)), 'every option has the same capitals')
+check(room.options.every((o) => /^\p{Lu}/u.test(o.text)), 'every option starts with a capital')
 check(room.phase === 'voting' && room.options.length === 3, 'same fakes merge, real answer not doubled')
 const hat = room.options.find((o) => o.authorIds.length === 2)!
-const soup = room.options.find((o) => o.text === 'Soup For One')!
+const soup = room.options.find((o) => o.text === 'Soup for one')!
 const truth = room.options.find((o) => o.real)!
 check('error' in applyDictMessage(room, 'a', { type: 'vote', round: 1, optionId: hat.id }, now), 'no self votes')
 check(say(room, 'd', { type: 'vote', round: 1, optionId: truth.id }) === room, 'whoever wrote the real one sits out')
@@ -115,8 +115,7 @@ check(matchesReal('breakfast', 'Relating to breakfast'), 'one word')
 check(!matchesReal('a goat with a hat', 'Smelling like a goat'), 'one shared word is not enough')
 check(!matchesReal('fear of spoons', 'Fear of failure'), 'different fear')
 check(!matchesReal('eating breakfast twice', 'Relating to breakfast'), 'near miss')
-check(titleCase('a pie NOBODY ordered (on TV)') === 'A Pie Nobody Ordered (On TV)', 'title case')
-check(titleCase('A BIG HAT') === 'A Big Hat' && titleCase('half-eaten pie') === 'Half-Eaten Pie', 'caps lock')
+check(tidy('“a pie” on TV') === '“A pie” on TV', 'capital inside a quote')
 check(tidy('  hello   there. ') === 'Hello there', 'tidy')
 for (const a of DICT_WORDS) for (const b of DICT_WORDS) {
   check(a === b || !matchesReal(a.definition, b.definition), `${a.word} and ${b.word} mean the same`)

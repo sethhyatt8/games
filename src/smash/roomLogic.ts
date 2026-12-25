@@ -265,7 +265,9 @@ export function applySmashMessage(
         .slice(0, 2)
         .map((text) => text.slice(0, SMASH_MAX_TEXT).replace(/\s+/g, ' ').trim())
       if (!texts.some((text) => squash(text))) return { error: 'Type an answer first.' }
-      return settle({ ...room, entries: { ...room.entries, [senderId]: { texts, at: now } } }, now)
+      // Finishing order is the order answers arrive, so changing yours sends you to the back.
+      const at = Math.max(now, ...Object.values(room.entries).map((entry) => entry.at + 1))
+      return settle({ ...room, entries: { ...room.entries, [senderId]: { texts, at } } }, now)
     }
 
     case 'change': {

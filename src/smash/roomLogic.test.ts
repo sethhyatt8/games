@@ -85,6 +85,16 @@ check(room.phase === 'answering' && room.closing, 'everyone in: a moment to chan
   check(close(again) === again, 'and the clue stays open')
   now -= 5000
 }
+{
+  // b was first. After changing the answer, even from a phone whose clock runs slow, a is first.
+  let moved = say(room, 'b', { type: 'change', round: 1 })
+  now -= 1500
+  moved = say(moved, 'b', { type: 'answer', round: 1, texts: right(room) })
+  now += 1500
+  moved = close(moved)
+  now -= 5000
+  check(moved.firstId === 'a' && moved.gains.a === 3 && moved.gains.b === 2, 'changing an answer sends you to the back')
+}
 check(room.library.played.length === 0, 'not used up until it is shown')
 room = close(room)
 check(room.phase === 'reveal' && room.firstId === 'b', 'fastest is first')

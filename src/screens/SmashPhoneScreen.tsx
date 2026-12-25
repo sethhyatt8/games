@@ -112,6 +112,7 @@ export function SmashPhoneScreen({ roomCode, name, onLeave }: PhoneProps) {
         >
           Change it
         </button>
+        <p className="hint">Changing it sends you to the back of the finish line.</p>
       </>
     ) : (
       <AnswerForm

@@ -36,21 +36,9 @@ export function matchesReal(guess: string, real: string) {
   return shared / truth.size >= 0.75 && shared / mine.size >= 0.6
 }
 
-const INITIALS = /\b(Tv|Dj|Uk|Usa|Ceo|Dvd|Fbi|Cia|Nba|Nfl|Diy|Bbq|Gps|Dna|Ufo|Atm)\b/g
-
-/**
- * Every Word Starts With A Capital, so nobody's typing habits, and nothing about the real
- * definition, stands out on the voting screen.
- */
-export function titleCase(text: string) {
-  return text
-    .toLowerCase()
-    .replace(/(^|[\s\-–—/("“‘'])(\p{L})/gu, (_all, before: string, letter: string) => before + letter.toUpperCase())
-    .replace(INITIALS, (word) => word.toUpperCase())
-}
-
 /** Capital first letter and no closing period, so the real one can't be spotted by its typing. */
 export function tidy(text: string) {
   const clean = text.replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '')
-  return clean.charAt(0).toUpperCase() + clean.slice(1)
+  // The first letter, even after an opening quote or bracket.
+  return clean.replace(/^([^\p{L}\p{N}]*)(\p{L})/u, (_all, before: string, letter: string) => before + letter.toUpperCase())
 }

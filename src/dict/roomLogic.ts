@@ -1,7 +1,7 @@
 import { sanitizeName } from '../game/protocol'
 import { EMPTY_LIBRARY, normalizeLibrary, type Library } from '../party/played'
 import { fixScore, normalizeFixes, undoFix, type ScoreFix } from '../party/scores'
-import { matchesReal, plain, tidy, titleCase } from './match'
+import { matchesReal, plain, tidy } from './match'
 import {
   DEFAULT_DICT_SETTINGS,
   DICT_GAME_ID,
@@ -409,7 +409,7 @@ function openVoting(room: DictRoom, now: number, random: () => number): DictRoom
   const options = shuffle(
     [...fakes.values(), { id: '', text: word.definition, authorIds: [], real: true }],
     random,
-  ).map((option, index) => ({ ...option, text: titleCase(option.text), id: String.fromCharCode(65 + index) }))
+  ).map((option, index) => ({ ...option, text: tidy(option.text), id: String.fromCharCode(65 + index) }))
   const next: DictRoom = {
     ...room,
     phase: 'voting',
