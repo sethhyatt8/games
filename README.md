@@ -6,7 +6,7 @@ A place is named. Everyone drops a pin. When time is up, the map shows every gue
 
 **Dictionary** uses a TV (or a laptop plugged into one) as the host screen. Players join on their phones, write fake definitions for a strange word, then vote for the real one. Words live in `src/dict/words.ts`, rules and scoring in `src/dict/roomLogic.ts`.
 
-**Answer Smash** works the same way: two clues, one combined answer, plus spoonerisms and TV show rounds. Cards come from the private `ops-inbox` library. To refresh them, run `python3 scripts/import-cards.py path/to/ops-inbox/hog/content`.
+**Answer Smash** works the same way: two clues, one combined answer, plus spoonerisms and geography, music and TV show rounds. Cards come from the private `ops-inbox` library. To refresh them, run `python3 scripts/import-cards.py path/to/ops-inbox/hog/content`.
 
 **No Touch**, **Custard Countdown** and **Your Room, Locked** are single-file Quest 3 games in `public/no-touch/`, `public/custard/` and `public/your-room-locked/`, with a mouse preview. Their source and tests are in the private `ops-inbox` repo.
 

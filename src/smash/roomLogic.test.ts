@@ -1,6 +1,6 @@
 import { SMASH_CARDS } from './cards'
 import { judge } from './judge'
-import type { SmashCard, SmashMessage } from './protocol'
+import { PACK_OPTIONS, type SmashCard, type SmashMessage } from './protocol'
 import {
   applySmashMessage,
   cardById,
@@ -158,5 +158,9 @@ check('error' in applySmashMessage(room, 'tv', { type: 'start' }, now), 'a finis
 check(say(room, 'a', { type: 'library', library: { played: [], numbers: {} } }) === room, 'phones cannot reset the list')
 room = say(room, 'tv', { type: 'library', library: { played: [], numbers: {} } })
 check(roundName(room) === 'Marvel 1' && freshCards(room).length === all, 'bringing a set back')
-check(cardsFor({ style: 'swap', pack: 'office', count: 15, seconds: 30 }).length > 0, 'every pack has both styles')
+for (const pack of PACK_OPTIONS) {
+  for (const style of ['smash', 'swap'] as const) {
+    check(cardsFor({ style, pack, count: 15, seconds: 30 }).length > 0, `${pack} has ${style} cards`)
+  }
+}
 console.log(`smash/roomLogic.test.ts passed (${SMASH_CARDS.length} cards)`)

@@ -23,7 +23,7 @@ export const GAMES: GameInfo[] = [
   {
     id: SMASH_GAME_ID,
     title: SMASH_GAME_TITLE,
-    blurb: 'Two clues, one ridiculous answer. Includes spoonerisms and TV show rounds. Uses a TV plus everyone’s phones.',
+    blurb: 'Two clues, one ridiculous answer. Includes spoonerisms, plus geography, music and TV show rounds. Uses a TV plus everyone’s phones.',
     tvPlayers: SMASH_MAX_PLAYERS,
   },
   {

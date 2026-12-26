@@ -7,7 +7,7 @@ export const SMASH_MAX_PLAYERS = 8
 export const SMASH_MAX_TEXT = 90
 
 export const STYLE_OPTIONS = ['smash', 'swap', 'both'] as const
-export const PACK_OPTIONS = ['mix', 'seinfeld', 'office', 'bell', 'marvel'] as const
+export const PACK_OPTIONS = ['mix', 'geography', 'music', 'seinfeld', 'office', 'bell', 'marvel'] as const
 export const COUNT_OPTIONS = [5, 10, 15] as const
 export const SECONDS_OPTIONS = [30, 45, 60] as const
 
@@ -22,6 +22,8 @@ export const STYLE_NAMES: Record<SmashStyle, string> = {
 }
 export const PACK_NAMES: Record<SmashPack, string> = {
   mix: 'Mix',
+  geography: 'Geography',
+  music: 'Music',
   seinfeld: 'Seinfeld',
   office: 'The Office',
   bell: 'Saved by the Bell',

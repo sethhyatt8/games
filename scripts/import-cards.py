@@ -9,6 +9,8 @@ import json, os, sys
 src = sys.argv[1]
 PACKS = [
     ('mix', 'hog-master-set-v2.json'),
+    ('geography', 'hog-geography.json'),
+    ('music', 'hog-music.json'),
     ('seinfeld', 'hog-insider-seinfeld.json'),
     ('office', 'hog-insider-the-office.json'),
     ('bell', 'hog-insider-saved-by-the-bell.json'),
